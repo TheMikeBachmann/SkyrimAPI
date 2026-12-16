@@ -42,6 +42,7 @@ set(GAME_SOURCES
 	src/Game.cpp
 	src/Forms.cpp
 	src/Routes.cpp
+	src/Suggest.cpp
 	src/Events.cpp
 )
 

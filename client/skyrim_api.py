@@ -1,7 +1,7 @@
 """Minimal Python client for the SkyrimAPI SKSE plugin.
 
     from skyrim_api import Skyrim
-    s = Skyrim("192.168.1.50", token="...")
+    s = Skyrim("192.168.1.50")
     s.add_item("player", "0x0001397E", 1)   # Iron Dagger
     s.add_perk("player", "0x000BABE4")       # Armsman (rank 1)
 
@@ -24,10 +24,9 @@ class SkyrimAPIError(RuntimeError):
 
 
 class Skyrim:
-    def __init__(self, host: str = "127.0.0.1", port: int = 8790, token: str = "", timeout: float = 15.0):
+    def __init__(self, host: str = "127.0.0.1", port: int = 8790, timeout: float = 15.0):
         self.base = f"http://{host}:{port}/api/v1"
-        self.ws_url = f"ws://{host}:{port}/api/v1/events?token={urllib.parse.quote(token)}"
-        self.token = token
+        self.ws_url = f"ws://{host}:{port}/api/v1/events"
         self.timeout = timeout
 
     # -- transport ---------------------------------------------------------
@@ -38,7 +37,6 @@ class Skyrim:
             url += "?" + urllib.parse.urlencode(q)
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(url, data=data, method=method)
-        req.add_header("Authorization", f"Bearer {self.token}")
         if data is not None:
             req.add_header("Content-Type", "application/json")
         try:
@@ -198,10 +196,9 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description="Call the SkyrimAPI plugin")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8790)
-    p.add_argument("--token", required=True)
     p.add_argument("method", help="GET/POST/PUT/DELETE")
     p.add_argument("path", help="path below /api/v1, e.g. /player")
     p.add_argument("body", nargs="?", help="JSON body")
     a = p.parse_args()
-    s = Skyrim(a.host, a.port, a.token)
+    s = Skyrim(a.host, a.port)
     pprint.pprint(s.request(a.method.upper(), a.path, json.loads(a.body) if a.body else None))

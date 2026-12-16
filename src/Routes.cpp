@@ -3,6 +3,7 @@
 #include "Api.h"
 #include "Forms.h"
 #include "Game.h"
+#include "Suggest.h"
 
 #include <algorithm>
 #include <cctype>
@@ -18,7 +19,18 @@ namespace
 	{
 		ApiError(int a_status, const std::string& a_msg) :
 			std::runtime_error(a_msg), status(a_status) {}
-		int status;
+
+		// Machine-readable error code plus "did you mean" candidates, merged
+		// into the error body as {"code": ..., "suggestions": [...]}.
+		ApiError(int a_status, const std::string& a_msg, std::string a_code, json a_suggestions) :
+			std::runtime_error(a_msg), status(a_status)
+		{
+			extra["code"] = std::move(a_code);
+			extra["suggestions"] = a_suggestions.is_array() ? std::move(a_suggestions) : json::array();
+		}
+
+		int  status;
+		json extra = json::object();
 	};
 
 	struct Ctx
@@ -118,7 +130,8 @@ namespace
 		const auto& id = c.require(a_key);
 		auto        actor = forms::ResolveActor(id);
 		if (!actor) {
-			throw ApiError(404, std::format("no loaded actor matches '{}'", id.dump()));
+			throw ApiError(404, std::format("no loaded actor matches {} (use a reference ID from GET /api/v1/actors, or \"player\")", id.dump()),
+				"actor_not_found", suggest::Refs(id));
 		}
 		return actor;
 	}
@@ -128,23 +141,36 @@ namespace
 		const auto& id = c.require(a_key);
 		auto        ref = forms::ResolveRef(id);
 		if (!ref) {
-			throw ApiError(404, std::format("no reference matches '{}'", id.dump()));
+			throw ApiError(404, std::format("no loaded reference matches {} (use a reference ID from GET /api/v1/actors, or \"player\")", id.dump()),
+				"ref_not_found", suggest::Refs(id));
 		}
 		return ref;
 	}
 
+	[[noreturn]] void ThrowFormNotFound(const json& a_id, suggest::Want a_want)
+	{
+		throw ApiError(404, std::format("no form matches {}", a_id.dump()), "form_not_found", suggest::Forms(a_id, a_want));
+	}
+
 	template <class T>
-	T* RequireForm(const Ctx& c, const char* a_key, std::string_view a_what)
+	T* RequireForm(const Ctx& c, const char* a_key, std::string_view a_what, suggest::Want a_want)
 	{
 		const auto& id = c.require(a_key);
 		auto        form = forms::Resolve(id);
 		if (!form) {
-			throw ApiError(404, std::format("no form matches '{}'", id.dump()));
+			ThrowFormNotFound(id, a_want);
 		}
 		auto typed = form->As<T>();
 		if (!typed) {
-			throw ApiError(400, std::format("form {} is a {}, not {}", forms::FormIDString(form->GetFormID()),
-									RE::FormTypeToString(form->GetFormType()), a_what));
+			// Right name, wrong record type: suggest same-named forms that fit.
+			json        suggestions = json::array();
+			const char* name = form->GetName();
+			if (name && *name) {
+				suggestions = suggest::Forms(name, a_want);
+			}
+			throw ApiError(400, std::format("form {} ({}) is a {}, not {}", forms::FormIDString(form->GetFormID()), name ? name : "",
+									RE::FormTypeToString(form->GetFormType()), a_what),
+				"wrong_form_type", std::move(suggestions));
 		}
 		return typed;
 	}
@@ -154,7 +180,7 @@ namespace
 		const auto name = c.require("name").get<std::string>();
 		auto       av = RE::ActorValueList::LookupActorValueByName(name.c_str());
 		if (av == RE::ActorValue::kNone) {
-			throw ApiError(404, std::format("unknown actor value '{}'", name));
+			throw ApiError(404, std::format("unknown actor value '{}'", name), "unknown_actor_value", suggest::ActorValues(name));
 		}
 		return av;
 	}
@@ -284,9 +310,10 @@ namespace
 
 		// -- forms ---------------------------------------------------------
 		add("GET", "/api/v1/forms/{id}", false, [](Ctx& c) -> json {
-			auto form = forms::Resolve(c.require("id"));
+			const auto& id = c.require("id");
+			auto        form = forms::Resolve(id);
 			if (!form) {
-				throw ApiError(404, "form not found");
+				ThrowFormNotFound(id, suggest::Want::Any);
 			}
 			return forms::Describe(form);
 		});
@@ -302,7 +329,8 @@ namespace
 			if (!typeStr.empty()) {
 				type = RE::StringToFormType(typeStr);
 				if (*type == RE::FormType::None) {
-					throw ApiError(400, std::format("unknown form type '{}' (use a record signature such as WEAP, ARMO, NPC_, PERK, SPEL, MISC, ALCH, BOOK)", typeStr));
+					throw ApiError(400, std::format("unknown form type '{}' (use a record signature such as WEAP, ARMO, NPC_, PERK, SPEL, MISC, ALCH, BOOK)", typeStr),
+						"unknown_form_type", suggest::FormTypes(typeStr));
 				}
 			}
 
@@ -339,7 +367,18 @@ namespace
 					}
 				}
 			}
-			return { { "results", out }, { "count", out.size() } };
+			json result = { { "results", out }, { "count", out.size() } };
+			if (out.empty() && !needle.empty()) {
+				// No substring hit: offer fuzzy matches (typos, word order, "IronSword").
+				json fuzzy = json::array();
+				for (auto& f : suggest::Forms(c.require("name"), suggest::Want::Any, static_cast<std::size_t>(limit))) {
+					if (!type || f.value("type", "") == RE::FormTypeToString(*type)) {
+						fuzzy.push_back(std::move(f));
+					}
+				}
+				result["suggestions"] = std::move(fuzzy);
+			}
+			return result;
 		});
 
 		// -- player / actors --------------------------------------------------
@@ -461,14 +500,14 @@ namespace
 
 		add("POST", "/api/v1/actors/{ref}/perks", true, [](Ctx& c) -> json {
 			auto actor = RequireActor(c);
-			auto perk = RequireForm<RE::BGSPerk>(c, "perk", "a perk (PERK)");
+			auto perk = RequireForm<RE::BGSPerk>(c, "perk", "a perk (PERK)", suggest::Want::Perk);
 			actor->AddPerk(perk, c.get<std::uint32_t>("rank", 0));
 			return { { "perk", forms::Describe(perk) }, { "hasPerk", actor->HasPerk(perk) } };
 		});
 
 		add("DELETE", "/api/v1/actors/{ref}/perks/{perk}", true, [](Ctx& c) -> json {
 			auto actor = RequireActor(c);
-			auto perk = RequireForm<RE::BGSPerk>(c, "perk", "a perk (PERK)");
+			auto perk = RequireForm<RE::BGSPerk>(c, "perk", "a perk (PERK)", suggest::Want::Perk);
 			actor->RemovePerk(perk);
 			return { { "perk", forms::Describe(perk) }, { "hasPerk", actor->HasPerk(perk) } };
 		});
@@ -476,14 +515,14 @@ namespace
 		// -- spells ----------------------------------------------------------
 		add("POST", "/api/v1/actors/{ref}/spells", true, [](Ctx& c) -> json {
 			auto actor = RequireActor(c);
-			auto spell = RequireForm<RE::SpellItem>(c, "spell", "a spell (SPEL)");
+			auto spell = RequireForm<RE::SpellItem>(c, "spell", "a spell (SPEL)", suggest::Want::Spell);
 			actor->AddSpell(spell);
 			return { { "spell", forms::Describe(spell) }, { "hasSpell", actor->HasSpell(spell) } };
 		});
 
 		add("DELETE", "/api/v1/actors/{ref}/spells/{spell}", true, [](Ctx& c) -> json {
 			auto actor = RequireActor(c);
-			auto spell = RequireForm<RE::SpellItem>(c, "spell", "a spell (SPEL)");
+			auto spell = RequireForm<RE::SpellItem>(c, "spell", "a spell (SPEL)", suggest::Want::Spell);
 			actor->RemoveSpell(spell);
 			return { { "spell", forms::Describe(spell) }, { "hasSpell", actor->HasSpell(spell) } };
 		});
@@ -507,7 +546,7 @@ namespace
 
 		add("POST", "/api/v1/actors/{ref}/inventory", true, [](Ctx& c) -> json {
 			auto       ref = RequireRef(c);
-			auto       item = RequireForm<RE::TESBoundObject>(c, "item", "an item");
+			auto       item = RequireForm<RE::TESBoundObject>(c, "item", "an item", suggest::Want::Item);
 			const auto count = c.get<int>("count", 1);
 			if (count <= 0) {
 				throw ApiError(400, "count must be positive");
@@ -518,7 +557,7 @@ namespace
 
 		add("DELETE", "/api/v1/actors/{ref}/inventory/{item}", true, [](Ctx& c) -> json {
 			auto ref = RequireRef(c);
-			auto item = RequireForm<RE::TESBoundObject>(c, "item", "an item");
+			auto item = RequireForm<RE::TESBoundObject>(c, "item", "an item", suggest::Want::Item);
 			auto inv = ref->GetInventory([item](RE::TESBoundObject& o) { return &o == item; });
 			const int have = inv.empty() ? 0 : inv.begin()->second.first;
 			const int count = std::min(c.get<int>("count", have), have);
@@ -531,9 +570,10 @@ namespace
 		// -- equipment -------------------------------------------------------
 		add("POST", "/api/v1/actors/{ref}/equip", true, [](Ctx& c) -> json {
 			auto actor = RequireActor(c);
-			auto form = forms::Resolve(c.require("item"));
+			const auto& itemId = c.require("item");
+			auto        form = forms::Resolve(itemId);
 			if (!form) {
-				throw ApiError(404, "item not found");
+				ThrowFormNotFound(itemId, suggest::Want::Equipable);
 			}
 
 			const RE::BGSEquipSlot* slot = nullptr;
@@ -550,7 +590,9 @@ namespace
 			}
 			auto item = form->As<RE::TESBoundObject>();
 			if (!item) {
-				throw ApiError(400, "form cannot be equipped");
+				const char* name = form->GetName();
+				throw ApiError(400, std::format("form {} is a {} and cannot be equipped", forms::FormIDString(form->GetFormID()), RE::FormTypeToString(form->GetFormType())),
+					"wrong_form_type", name && *name ? suggest::Forms(name, suggest::Want::Equipable) : json::array());
 			}
 			auto inv = actor->GetInventory([item](RE::TESBoundObject& o) { return &o == item; });
 			if (inv.empty() || inv.begin()->second.first <= 0) {
@@ -565,7 +607,7 @@ namespace
 
 		add("POST", "/api/v1/actors/{ref}/unequip", true, [](Ctx& c) -> json {
 			auto actor = RequireActor(c);
-			auto item = RequireForm<RE::TESBoundObject>(c, "item", "an item");
+			auto item = RequireForm<RE::TESBoundObject>(c, "item", "an item", suggest::Want::Item);
 			const bool ok = RE::ActorEquipManager::GetSingleton()->UnequipObject(actor, item, nullptr, 1, nullptr, false, false, true, true);
 			return { { "unequipped", forms::Describe(item) }, { "ok", ok } };
 		});
@@ -586,7 +628,7 @@ namespace
 
 		// -- world -----------------------------------------------------------
 		add("POST", "/api/v1/spawn", true, [](Ctx& c) -> json {
-			auto       base = RequireForm<RE::TESBoundObject>(c, "form", "something placeable (NPC_, LVLN, WEAP, ...)");
+			auto       base = RequireForm<RE::TESBoundObject>(c, "form", "something placeable (NPC_, LVLN, WEAP, ...)", suggest::Want::Spawnable);
 			auto       anchor = c.find("at") ? RequireRef(c, "at") : RE::PlayerCharacter::GetSingleton();
 			const int  count = std::clamp(c.get<int>("count", 1), 1, 50);
 			const auto distance = c.get<float>("distance", 200.0f);
@@ -635,7 +677,7 @@ namespace
 		});
 
 		add("PUT", "/api/v1/world/weather", true, [](Ctx& c) -> json {
-			auto weather = RequireForm<RE::TESWeather>(c, "weather", "a weather (WTHR)");
+			auto weather = RequireForm<RE::TESWeather>(c, "weather", "a weather (WTHR)", suggest::Want::Weather);
 			auto sky = RE::Sky::GetSingleton();
 			if (c.get<bool>("immediate", true)) {
 				sky->ForceWeather(weather, true);
@@ -688,7 +730,8 @@ namespace
 			const auto name = c.require("name").get<std::string>();
 			auto [s, col] = FindSetting(name);
 			if (!s) {
-				throw ApiError(404, std::format("no setting named '{}' (INI settings use 'name:Section', e.g. fDefaultWorldFOV:Display)", name));
+				throw ApiError(404, std::format("no setting named '{}' (INI settings use 'name:Section', e.g. fDefaultWorldFOV:Display)", name),
+					"unknown_setting", suggest::Settings(name));
 			}
 			return DescribeSetting(s, col);
 		});
@@ -697,7 +740,8 @@ namespace
 			const auto name = c.require("name").get<std::string>();
 			auto [s, col] = FindSetting(name);
 			if (!s) {
-				throw ApiError(404, std::format("no setting named '{}'", name));
+				throw ApiError(404, std::format("no setting named '{}' (INI settings use 'name:Section', e.g. fDefaultWorldFOV:Display)", name),
+					"unknown_setting", suggest::Settings(name));
 			}
 			AssignSetting(s, c.require("value"));
 			json j = DescribeSetting(s, col);
@@ -767,7 +811,9 @@ namespace
 			try {
 				promise->set_value(fn());
 			} catch (const ApiError& e) {
-				promise->set_value({ e.status, { { "error", e.what() } } });
+				json body = { { "error", e.what() } };
+				body.update(e.extra);
+				promise->set_value({ e.status, std::move(body) });
 			} catch (const std::exception& e) {
 				promise->set_value({ 500, { { "error", e.what() } } });
 			}

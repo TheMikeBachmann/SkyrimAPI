@@ -56,7 +56,6 @@
 <header>
   <h1>SkyrimAPI</h1>
   <input id="host" placeholder="http://steamdeck:8790" size="26" title="Server URL">
-  <input id="token" type="password" placeholder="token" size="26" title="From Data/SKSE/Plugins/SkyrimAPI.json">
   <button class="primary" id="connect">Connect</button>
   <span id="status" class="pill">disconnected</span>
   <span id="wsStatus" class="pill">events: off</span>
@@ -203,7 +202,6 @@ const time = () => new Date().toLocaleTimeString();
 // ---- connection settings ---------------------------------------------------
 const defaultHost = location.protocol.startsWith('http') ? location.origin : 'http://127.0.0.1:8790';
 $('host').value = localStorage.getItem('skyapi.host') || defaultHost;
-$('token').value = localStorage.getItem('skyapi.token') || new URLSearchParams(location.search).get('token') || '';
 const base = () => $('host').value.replace(/\/+$/, '') + '/api/v1';
 
 function setPill(el, text, cls) { el.textContent = text; el.className = 'pill ' + (cls || ''); }
@@ -213,9 +211,16 @@ function logRequest(method, path, status, body, ms) {
   div.className = 'entry';
   const cls = status ? 's' + String(status)[0] : 's5';
   div.innerHTML = `<pre><span class="meta">${time()}</span> <b class="${cls}">${status || 'ERR'}</b> ${esc(method)} ${esc(path)} <span class="meta">${ms}ms</span>` +
-    (status >= 400 || !status ? `\n<span class="s4">${esc(body?.error ?? JSON.stringify(body))}</span>` : '') + `</pre>`;
+    (status >= 400 || !status ? `\n<span class="s4">${esc(body?.error ?? JSON.stringify(body))}</span>` : '') +
+    (body?.suggestions?.length ? `\n<span class="meta">did you mean: ${esc(body.suggestions.slice(0, 5).map(describeSuggestion).join(', '))}</span>` : '') + `</pre>`;
   reqLog.prepend(div);
   while (reqLog.childElementCount > 200) reqLog.lastChild.remove();
+}
+
+function describeSuggestion(s) {
+  const label = s.name || s.editorId || s.plugin || s.type || '';
+  const id = s.formId || s.refId || '';
+  return [label, id && `(${id})`, s.collection && `[${s.collection}]`].filter(Boolean).join(' ') + (s.score != null ? ` ${Math.round(s.score * 100)}%` : '');
 }
 
 // ---- HTTP ------------------------------------------------------------------
@@ -225,7 +230,7 @@ async function call(method, path, body) {
   try {
     res = await fetch(base() + path, {
       method,
-      headers: { 'Authorization': 'Bearer ' + $('token').value, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      headers: body ? { 'Content-Type': 'application/json' } : {},
       body: body ? JSON.stringify(body) : undefined,
     });
     const text = await res.text();
@@ -243,7 +248,6 @@ async function call(method, path, body) {
 let ws;
 async function connect() {
   localStorage.setItem('skyapi.host', $('host').value);
-  localStorage.setItem('skyapi.token', $('token').value);
   try {
     const s = await call('GET', '/status');
     setPill($('status'), 'connected', 'ok');
@@ -252,13 +256,13 @@ async function connect() {
     openEvents();
     if (s.inWorld) { loadPlayer(); loadInventory(); getFov(); }
   } catch (e) {
-    setPill($('status'), e.status === 401 ? 'bad token' : 'unreachable', 'err');
+    setPill($('status'), 'unreachable', 'err');
   }
 }
 
 function openEvents() {
   if (ws) ws.close();
-  const url = base().replace(/^http/, 'ws') + '/events?token=' + encodeURIComponent($('token').value);
+  const url = base().replace(/^http/, 'ws') + '/events';
   ws = new WebSocket(url);
   ws.onopen = () => setPill($('wsStatus'), 'events: live', 'ok');
   ws.onclose = () => setPill($('wsStatus'), 'events: off', 'err');
@@ -484,9 +488,9 @@ async function sendRaw() {
 // ---- wiring -------------------------------------------------------------------------
 const reqLog = $('reqLog'), evLog = $('evLog');
 $('connect').onclick = connect;
-$('token').addEventListener('keydown', e => { if (e.key === 'Enter') connect(); });
+$('host').addEventListener('keydown', e => { if (e.key === 'Enter') connect(); });
 window.addEventListener('unhandledrejection', e => e.preventDefault()); // errors are already shown in the request log
-if ($('token').value) connect();
+connect();
 </script>
 </body>
 </html>

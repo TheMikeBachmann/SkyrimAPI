@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Fake SkyrimAPI server for trying the web page / clients without the game.
 
-    python3 tools/mock_server.py            # http://127.0.0.1:8790/  token: test
+    python3 tools/mock_server.py            # http://127.0.0.1:8790/
 
 Implements the HTTP endpoints with made-up state (no WebSocket events).
 """
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -15,7 +16,6 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
-TOKEN = "test"
 
 FORMS = {
     "0x00012EB7": {"type": "WEAP", "name": "Iron Sword", "editorId": "IronSword"},
@@ -77,9 +77,38 @@ def player():
 
 
 class Error(Exception):
-    def __init__(self, status, msg):
+    def __init__(self, status, msg, code=None, suggestions=None):
         super().__init__(msg)
         self.status = status
+        self.extra = {} if code is None else {"code": code, "suggestions": suggestions or []}
+
+
+def _norm(text):
+    # "IronSword" / "iron_sword" / "Iron Sword" -> "ironsword", like the plugin.
+    return re.sub(r"[^a-z0-9]", "", str(text).lower())
+
+
+def _score(query, cand):
+    q, c = _norm(query), _norm(cand)
+    if not q or not c:
+        return 0.0
+    if q == c:
+        return 1.0
+    best = difflib.SequenceMatcher(None, q, c).ratio()
+    if len(q) >= 3 and q in c:
+        best = max(best, 0.7 + 0.25 * len(q) / len(c))
+    return best
+
+
+def form_not_found(query):
+    """Mimics the plugin's 404: error + code + fuzzy suggestions."""
+    scored = []
+    for f in FORMS.values():
+        s = max(_score(query, f["name"]), _score(query, f["editorId"]))
+        if s >= 0.55:
+            scored.append(dict(f, score=round(s, 2), reason="similar name"))
+    scored.sort(key=lambda f: -f["score"])
+    return Error(404, f"no form matches {json.dumps(query)}", "form_not_found", scored[:5])
 
 
 def route(method, path, q, body):
@@ -99,7 +128,7 @@ def route(method, path, q, body):
     if p == ["spawn"]:
         fid = resolve(str(get("form")))
         if not fid:
-            raise Error(404, "no form matches")
+            raise form_not_found(get("form"))
         out = []
         for _ in range(int(get("count", 1))):
             ref = f"0x{state['next_ref']:08X}"
@@ -143,7 +172,7 @@ def route(method, path, q, body):
         if rest == ["inventory"]:
             fid = resolve(str(get("item")))
             if not fid:
-                raise Error(404, "no form matches")
+                raise form_not_found(get("item"))
             inv.setdefault(fid, [0, False])[0] += int(get("count", 1))
             return {"item": form(fid), "added": int(get("count", 1))}
         if rest[:1] == ["inventory"]:
@@ -185,7 +214,10 @@ def route(method, path, q, body):
                              if name in k.lower() and (not get("collection") or c == get("collection"))]}
     if p[:1] == ["settings"] and len(p) == 2:
         if p[1] not in state["settings"]:
-            raise Error(404, f"no setting named '{p[1]}'")
+            names = sorted(state["settings"], key=lambda k: -_score(p[1], k.split(":")[0]))
+            raise Error(404, f"no setting named '{p[1]}'", "unknown_setting",
+                        [{"name": k, "collection": state["settings"][k][0], "score": round(_score(p[1], k.split(":")[0]), 2)}
+                         for k in names[:5] if _score(p[1], k.split(":")[0]) >= 0.55])
         if method == "PUT":
             state["settings"][p[1]][1] = get("value")
         c, v = state["settings"][p[1]]
@@ -207,7 +239,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-API-Key")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.end_headers()
 
     def _handle(self):
@@ -215,14 +247,12 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/":
             return self._send(200, (ROOT / "web" / "index.html").read_bytes(), "text/html; charset=utf-8")
         q = {k: v[0] for k, v in parse_qs(url.query).items()}
-        if self.headers.get("Authorization", "") != f"Bearer {TOKEN}" and q.get("token") != TOKEN:
-            return self._send(401, {"error": "missing or invalid token"})
         length = int(self.headers.get("Content-Length") or 0)
         try:
             body = json.loads(self.rfile.read(length) or b"{}")
             self._send(200, route(self.command, url.path, q, body if isinstance(body, dict) else {}))
         except Error as e:
-            self._send(e.status, {"error": str(e)})
+            self._send(e.status, {"error": str(e), **e.extra})
         except Exception as e:  # noqa: BLE001
             self._send(400, {"error": f"{type(e).__name__}: {e}"})
 
@@ -233,8 +263,6 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8790)
-    ap.add_argument("--token", default=TOKEN)
     a = ap.parse_args()
-    TOKEN = a.token
-    print(f"mock SkyrimAPI on http://{a.host}:{a.port}/  (token: {TOKEN})")
+    print(f"mock SkyrimAPI on http://{a.host}:{a.port}/")
     ThreadingHTTPServer((a.host, a.port), Handler).serve_forever()

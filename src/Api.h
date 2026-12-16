@@ -31,7 +31,6 @@ namespace server
 	{
 		std::string   bindAddress{ "0.0.0.0" };
 		std::uint16_t port{ 8790 };
-		std::string   token;
 		bool          allowConsole{ true };
 		int           taskTimeoutMs{ 10000 };
 	};
@@ -43,6 +42,6 @@ namespace server
 	// Implemented in Server.cpp.
 	void Start();
 	void Stop();
-	// Thread safe. Sends {"type":"event", ...} to every authenticated WebSocket client.
+	// Thread safe. Sends {"type":"event", ...} to every connected WebSocket client.
 	void Broadcast(const nlohmann::json& a_event);
 }

@@ -25,7 +25,7 @@ The server runs on its own threads. Each request is queued onto the game's main 
 1. Install **SKSE64 2.3.1 or newer**, which supports 1.7.104, and launch the game through `skse64_loader.exe`. On the Deck, a common approach is to replace `SkyrimSELauncher.exe` with the loader.
 2. Install **Address Library for SKSE Plugins**, All-in-One v13 or newer.
 3. Copy `Data/SKSE/Plugins/SkyrimAPI.dll` and `SkyrimAPI.json` into the game's `Data/SKSE/Plugins/`.
-4. Start the game. On first launch the plugin generates a random `token` and writes it to `SkyrimAPI.json`. Your client needs this token.
+4. Start the game. The API listens on port 8790.
 5. Logs go to `Documents/My Games/Skyrim Special Edition/SKSE/SkyrimAPI.log`. On the Deck that folder is inside the Proton prefix: `steamapps/compatdata/489830/pfx/drive_c/users/steamuser/Documents/...`.
 
 ### Config: `Data/SKSE/Plugins/SkyrimAPI.json`
@@ -34,15 +34,14 @@ The server runs on its own threads. Each request is queued onto the game's main 
 |---|---|---|
 | `bindAddress` | `0.0.0.0` | Use `127.0.0.1` to allow local connections only. |
 | `port` | `8790` | |
-| `token` | generated | Required on every request. |
 | `allowConsole` | `true` | Turns `/console` on or off. |
 | `taskTimeoutMs` | `10000` | How long a request waits for the game. |
 
-**Security:** anyone with the token can run arbitrary console commands in your game. Keep the port on your LAN; don't forward it to the internet.
+**Security:** the API has no authentication. Anyone who can reach the port can control your game, including running any console command. Keep the port on a network you trust, set `bindAddress` to `127.0.0.1` if only this machine needs it, set `allowConsole` to `false` if you don't need the console, and never forward the port to the internet.
 
 ## Test page
 
-Open `http://<deck-ip>:8790/` in any browser on your network, enter the token and click **Connect**. The page is built into the DLL, and that address doesn't need the token. It covers:
+Open `http://<deck-ip>:8790/` in any browser on your network; it connects on its own. The page is built into the DLL. It covers:
 
 - player stats and actor values
 - form search, with buttons to add, equip, learn, add as a perk, spawn or force a weather
@@ -62,23 +61,38 @@ The source is [web/index.html](web/index.html). Opening the file directly also w
 To try the page without the game, run the fake server:
 
 ```bash
-python3 tools/mock_server.py      # then open http://127.0.0.1:8790/  (token: test)
+python3 tools/mock_server.py      # then open http://127.0.0.1:8790/
 ```
 
 The fake server answers the HTTP endpoints with made-up data. It has no WebSocket events.
 
 ## API
 
-Base URL: `http://<host>:8790/api/v1`. Send the token as `Authorization: Bearer <token>`, as `X-API-Key: <token>`, or as `?token=` in the URL. Request and response bodies are JSON. Errors look like `{"error": "..."}` with a matching status code:
+Base URL: `http://<host>:8790/api/v1`. No authentication is required. Request and response bodies are JSON. Errors look like `{"error": "..."}` with a matching status code:
 
 | status | meaning |
 |---|---|
 | 400 | Bad input. |
-| 401 | Bad token. |
 | 404 | Not found. |
 | 409 | No save is loaded. |
 | 503 | Game data is still loading. |
 | 504 | The game didn't respond in time. |
+
+When a form, reference, actor value, setting or form type doesn't match, the error also carries a `code` and fuzzy `suggestions`, best first. For example, `POST /api/v1/actors/player/inventory {"item": "IronSwrd"}` returns:
+
+```json
+{
+  "error": "no form matches \"IronSwrd\"",
+  "code": "form_not_found",
+  "suggestions": [
+    {"formId": "0x00012EB7", "type": "WEAP", "name": "Iron Sword", "plugin": "Skyrim.esm", "score": 0.89, "reason": "similar name"}
+  ]
+}
+```
+
+Codes: `form_not_found`, `wrong_form_type`, `actor_not_found`, `ref_not_found`, `unknown_actor_value`, `unknown_setting`, `unknown_form_type`. Names are matched with typos, word order and `CamelCase` tolerated; hex IDs are checked for one-digit typos, swapped digits and the same local ID in another plugin. `GET /api/v1/forms?name=...` also returns `suggestions` when nothing matches exactly.
+
+To let an AI agent drive the API, give it [docs/claude-prompt.md](docs/claude-prompt.md) as its system prompt, with the URL filled in.
 
 ### Identifying forms and references
 
@@ -127,26 +141,27 @@ Wherever a form or reference is expected, any of these work:
 | GET/PUT | `/settings/{name}` | `{value, persist}` | INI names include the section, e.g. `fDefaultWorldFOV:Display`. `persist` writes the INI file. |
 | GET/PUT | `/camera/fov` | `{world, firstPerson, persist}` | |
 | POST | `/camera/view` | `{mode: "first"\|"third"}` | |
-| WS | `/events?token=` | | Events: `death`, `hit`, `equip`, `unequip`, `inventory`, `menu`, `dataLoaded`, `gameLoaded`. Sending `ping` returns `pong`. |
+| WS | `/events` | | Events: `death`, `hit`, `equip`, `unequip`, `inventory`, `menu`, `dataLoaded`, `gameLoaded`. Sending `ping` returns `pong`. |
 
 Graphics settings: values in `SkyrimPrefs.ini` (collection `prefs`) can be changed live, but many renderer options such as shadows, resolution and AA are only read at startup. To apply those, use `persist: true` and restart the game.
 
 ### Examples
 
 ```bash
-T=yourtoken; H=http://steamdeck:8790/api/v1
-curl -H "Authorization: Bearer $T" $H/status
-curl -H "Authorization: Bearer $T" "$H/forms?type=NPC_&name=bandit&limit=5"
-curl -H "Authorization: Bearer $T" -X POST $H/actors/player/inventory -d '{"item":"Skyrim.esm|0x00000F","count":1000}'   # gold
-curl -H "Authorization: Bearer $T" -X POST $H/spawn -d '{"form":"Skyrim.esm|0x023A91","count":2,"combat":true}'
-curl -H "Authorization: Bearer $T" -X PUT $H/camera/fov -d '{"world":100,"persist":true}'
-curl -H "Authorization: Bearer $T" -X POST $H/console -d '{"command":"player.setav speedmult 200"}'
+H=http://steamdeck:8790/api/v1
+curl $H/status
+curl "$H/forms?type=NPC_&name=bandit&limit=5"
+curl -X POST $H/actors/player/inventory -d '{"item":"Skyrim.esm|0x00000F","count":1000}'   # gold
+curl -X POST $H/spawn -d '{"form":"Skyrim.esm|0x023A91","count":2,"combat":true}'
+curl -X PUT $H/camera/fov -d '{"world":100,"persist":true}'
+curl -X POST $H/console -d '{"command":"player.setav speedmult 200"}'
 ```
 
 ```python
 from client.skyrim_api import Skyrim
-s = Skyrim("steamdeck", token="...")
-s.equip("player", "IronSword")
+s = Skyrim("steamdeck")
+sword = s.find_forms(type="WEAP", name="iron sword")[0]
+s.equip("player", sword["formId"])
 for p in s.find_forms(type="PERK", name="armsman"):
     s.add_perk("player", p["formId"])
 ```
@@ -173,14 +188,16 @@ On Windows: `cmake --preset msvc && cmake --build --preset msvc` from a VS 2022+
 ## Layout
 
 ```
-src/Server.cpp   Crow HTTP + WebSocket, auth. No CommonLib headers.
-src/Config.cpp   SkyrimAPI.json loading and token generation.
+src/Server.cpp   Crow HTTP + WebSocket server. No CommonLib headers.
+src/Config.cpp   SkyrimAPI.json loading.
 src/Routes.cpp   Route table and handlers; runs work on the game thread.
 src/Forms.cpp    Form/reference ID resolution and JSON descriptions.
+src/Suggest.cpp  Fuzzy "did you mean" suggestions for failed lookups.
 src/Game.cpp     Console execution and placement helpers.
 src/Events.cpp   Game event sinks forwarded over WebSocket.
 src/main.cpp     SKSE entry point.
 web/index.html   Test page (embedded into the DLL at build time, served at /).
 tools/           mock_server.py: fake API for trying the page/clients without the game.
 client/          Python client (standard library only).
+docs/            claude-prompt.md: system prompt describing the API for an AI agent.
 ```
