@@ -1,0 +1,6 @@
+/build/
+/vcpkg_installed/
+*.user
+.vs/
+.vscode/
+__pycache__/

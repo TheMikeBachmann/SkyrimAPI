@@ -1,0 +1,7 @@
+{
+  "bindAddress": "0.0.0.0",
+  "port": 8790,
+  "token": "",
+  "allowConsole": true,
+  "taskTimeoutMs": 10000
+}

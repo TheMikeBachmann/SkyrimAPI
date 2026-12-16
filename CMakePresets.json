@@ -1,0 +1,41 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded"
+      }
+    },
+    {
+      "name": "msvc",
+      "displayName": "Windows / MSVC",
+      "inherits": "base",
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "x64-windows-static",
+        "CMAKE_CXX_FLAGS": "/D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR /EHsc /MP /W3 /permissive- /Zc:preprocessor /bigobj /utf-8"
+      }
+    },
+    {
+      "name": "linux-clangcl",
+      "displayName": "Linux cross-compile / clang-cl + xwin",
+      "inherits": "base",
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "x64-windows-clangcl",
+        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/triplets",
+        "VCPKG_OVERLAY_PORTS": "${sourceDir}/extern/CommonLibSSE-NG/cmake/ports;${sourceDir}/extern/CommonLibSSE-NG/examples/linux-cross-compile/custom-ports",
+        "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/extern/CommonLibSSE-NG/cmake/toolchain-linux-clangcl.cmake",
+        "CMAKE_CXX_FLAGS": "/D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR /EHsc /permissive- /bigobj /utf-8 -Wno-microsoft-include -Wno-unused-command-line-argument -Wno-overloaded-virtual -Wno-delete-non-abstract-non-virtual-dtor -Wno-inconsistent-missing-override -Wno-invalid-offsetof -Wno-nonportable-include-path -Wno-deprecated-volatile -Wno-unused-private-field -Wno-reinterpret-base-class"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "msvc", "configurePreset": "msvc" },
+    { "name": "linux-clangcl", "configurePreset": "linux-clangcl" }
+  ]
+}

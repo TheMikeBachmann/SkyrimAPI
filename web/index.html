@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SkyrimAPI test console</title>
+<style>
+  :root {
+    --bg: #14161a; --panel: #1c1f24; --line: #2c3038; --text: #e4e6ea; --dim: #8b919c;
+    --accent: #d9a441; --ok: #5cb85c; --err: #e05d5d; --info: #5b9bd5;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+  header { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px 14px;
+           border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 2; }
+  header h1 { font-size: 15px; margin: 0 8px 0 0; color: var(--accent); letter-spacing: .5px; }
+  main { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 12px; padding: 12px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; min-width: 0; }
+  section.wide { grid-column: 1 / -1; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .8px; color: var(--dim); margin: 0 0 8px;
+       display: flex; justify-content: space-between; align-items: center; }
+  input, select, textarea, button { font: inherit; color: var(--text); background: #111317; border: 1px solid var(--line);
+       border-radius: 5px; padding: 5px 8px; }
+  input:focus, select:focus, textarea:focus { outline: 1px solid var(--accent); }
+  textarea { width: 100%; font-family: var(--mono); font-size: 12px; resize: vertical; }
+  button { cursor: pointer; background: #262a31; white-space: nowrap; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #1a1a1a; border-color: var(--accent); font-weight: 600; }
+  button.small { padding: 2px 7px; font-size: 12px; }
+  button.danger:hover { border-color: var(--err); color: var(--err); }
+  .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
+  .row > input[type=text], .row > input:not([type]) { flex: 1; min-width: 80px; }
+  .grow { flex: 1; }
+  label { color: var(--dim); font-size: 12px; display: inline-flex; gap: 4px; align-items: center; }
+  .pill { font-size: 12px; padding: 2px 8px; border-radius: 10px; background: #2a2d33; color: var(--dim); }
+  .pill.ok { background: #1f3a24; color: var(--ok); } .pill.err { background: #3d2020; color: var(--err); }
+  .pill.warn { background: #3b321c; color: var(--accent); }
+  .list { max-height: 260px; overflow: auto; border-top: 1px solid var(--line); }
+  .item { display: flex; gap: 6px; align-items: center; padding: 4px 2px; border-bottom: 1px solid #23262c; }
+  .item .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item .meta { font-family: var(--mono); font-size: 11px; color: var(--dim); }
+  .tag { font-family: var(--mono); font-size: 11px; color: var(--info); }
+  .worn { color: var(--accent); }
+  pre { margin: 0; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+  .log { max-height: 300px; overflow: auto; background: #111317; border: 1px solid var(--line); border-radius: 5px; padding: 6px; }
+  .log .entry { border-bottom: 1px solid #1f2227; padding: 3px 0; }
+  .s2 { color: var(--ok); } .s4, .s5 { color: var(--err); }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-size: 13px; }
+  .kv span:nth-child(odd) { color: var(--dim); }
+  .empty { color: var(--dim); font-size: 12px; padding: 6px 2px; }
+  input[type=range] { flex: 1; padding: 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>SkyrimAPI</h1>
+  <input id="host" placeholder="http://steamdeck:8790" size="26" title="Server URL">
+  <input id="token" type="password" placeholder="token" size="26" title="From Data/SKSE/Plugins/SkyrimAPI.json">
+  <button class="primary" id="connect">Connect</button>
+  <span id="status" class="pill">disconnected</span>
+  <span id="wsStatus" class="pill">events: off</span>
+  <span class="grow"></span>
+  <span id="gameInfo" class="pill"></span>
+</header>
+
+<main>
+  <!-- Player -->
+  <section>
+    <h2>Player <button class="small" onclick="loadPlayer()">Refresh</button></h2>
+    <div id="player" class="kv"><span class="empty">Not loaded</span></div>
+    <div class="row" style="margin-top:8px">
+      <select id="avName">
+        <option>Health</option><option>Magicka</option><option>Stamina</option><option>CarryWeight</option>
+        <option>SpeedMult</option><option>OneHanded</option><option>TwoHanded</option><option>Marksman</option>
+        <option>Block</option><option>Smithing</option><option>HeavyArmor</option><option>LightArmor</option>
+        <option>Pickpocket</option><option>Lockpicking</option><option>Sneak</option><option>Alchemy</option>
+        <option>Speechcraft</option><option>Alteration</option><option>Conjuration</option><option>Destruction</option>
+        <option>Illusion</option><option>Restoration</option><option>Enchanting</option><option>DragonSouls</option>
+      </select>
+      <input id="avValue" type="number" value="100" style="width:80px">
+      <select id="avOp"><option>set</option><option>setBase</option><option>mod</option><option>restore</option><option>damage</option></select>
+      <button onclick="setAV()">Apply</button>
+    </div>
+  </section>
+
+  <!-- World & camera -->
+  <section>
+    <h2>World &amp; camera</h2>
+    <div class="row"><label style="width:70px">Time</label>
+      <input id="hour" type="range" min="0" max="23.75" step="0.25" value="12" oninput="hourOut.textContent=fmtHour(this.value)">
+      <span id="hourOut" style="width:44px">12:00</span><button onclick="setTime()">Set</button></div>
+    <div class="row"><label style="width:70px">World FOV</label>
+      <input id="fovWorld" type="range" min="50" max="130" value="85" oninput="fovWorldOut.textContent=this.value">
+      <span id="fovWorldOut" style="width:44px">85</span></div>
+    <div class="row"><label style="width:70px">1st person</label>
+      <input id="fovFirst" type="range" min="50" max="130" value="80" oninput="fovFirstOut.textContent=this.value">
+      <span id="fovFirstOut" style="width:44px">80</span></div>
+    <div class="row"><label><input type="checkbox" id="fovPersist"> save to INI</label>
+      <span class="grow"></span><button onclick="getFov()">Read FOV</button><button onclick="setFov()">Apply FOV</button></div>
+    <div class="row"><label style="width:70px">View</label>
+      <button onclick="call('POST','/camera/view',{mode:'first'})">First person</button>
+      <button onclick="call('POST','/camera/view',{mode:'third'})">Third person</button></div>
+    <div class="row"><label style="width:70px">Weather</label>
+      <input id="weather" placeholder="weather form id, e.g. Skyrim.esm|0x10A241">
+      <button onclick="setWeather()">Force</button></div>
+  </section>
+
+  <!-- Form search -->
+  <section>
+    <h2>Find forms</h2>
+    <div class="row">
+      <input id="searchName" placeholder="name or editor id (e.g. iron, bandit, armsman)">
+      <select id="searchType">
+        <option value="">any type</option><option>WEAP</option><option>ARMO</option><option>AMMO</option>
+        <option>ALCH</option><option>INGR</option><option>BOOK</option><option>MISC</option><option>SCRL</option>
+        <option>SLGM</option><option>KEYM</option><option value="NPC_">NPC_</option><option>LVLN</option>
+        <option>PERK</option><option>SPEL</option><option>SHOU</option><option>WTHR</option>
+      </select>
+      <button class="primary" onclick="searchForms()">Search</button>
+    </div>
+    <div class="row"><label>count <input id="itemCount" type="number" value="1" min="1" style="width:64px"></label>
+      <label><input type="checkbox" id="spawnHostile"> spawn hostile</label>
+      <label>target <input id="actionTarget" value="player" style="width:110px" title="Reference that items/perks are applied to"></label></div>
+    <div id="results" class="list"><div class="empty">Search for an item, NPC, perk or spell.</div></div>
+  </section>
+
+  <!-- Inventory -->
+  <section>
+    <h2>Inventory <span><label><input type="checkbox" id="wornOnly"> worn only</label>
+      <button class="small" onclick="loadInventory()">Refresh</button>
+      <button class="small danger" onclick="call('POST',`/actors/${seg(target())}/unequip-all`).then(loadInventory)">Unequip all</button></span></h2>
+    <input id="invFilter" placeholder="filter" style="width:100%;margin-bottom:6px" oninput="renderInventory()">
+    <div id="inventory" class="list"><div class="empty">Not loaded</div></div>
+  </section>
+
+  <!-- Perks -->
+  <section>
+    <h2>Perks <button class="small" onclick="loadPerks()">Refresh</button></h2>
+    <div id="perks" class="list"><div class="empty">Not loaded</div></div>
+  </section>
+
+  <!-- Nearby actors -->
+  <section>
+    <h2>Nearby actors <span><label>radius <input id="radius" type="number" value="4096" style="width:76px"></label>
+      <button class="small" onclick="loadActors()">Refresh</button></span></h2>
+    <div id="actors" class="list"><div class="empty">Not loaded</div></div>
+  </section>
+
+  <!-- Console -->
+  <section>
+    <h2>Console</h2>
+    <div class="row">
+      <input id="consoleCmd" placeholder="e.g. player.setav speedmult 200" onkeydown="if(event.key==='Enter')runConsole()">
+      <input id="consoleTarget" placeholder="target ref (optional)" style="flex:0 0 150px">
+      <button class="primary" onclick="runConsole()">Run</button>
+    </div>
+    <div class="log" id="consoleOut" style="max-height:200px"><div class="empty">Output appears here.</div></div>
+  </section>
+
+  <!-- Settings -->
+  <section>
+    <h2>Settings</h2>
+    <div class="row">
+      <input id="settingSearch" placeholder="search, e.g. fov, shadow, iSize" onkeydown="if(event.key==='Enter')searchSettings()">
+      <select id="settingCol"><option value="">all</option><option>prefs</option><option>ini</option><option>game</option></select>
+      <button onclick="searchSettings()">Search</button>
+    </div>
+    <label style="margin-bottom:6px"><input type="checkbox" id="settingPersist"> save changes to INI file</label>
+    <div id="settings" class="list"><div class="empty">Search to list settings.</div></div>
+  </section>
+
+  <!-- Raw -->
+  <section>
+    <h2>Raw request</h2>
+    <div class="row">
+      <select id="rawMethod"><option>GET</option><option>POST</option><option>PUT</option><option>DELETE</option></select>
+      <input id="rawPath" value="/status" placeholder="/status">
+      <button class="primary" onclick="sendRaw()">Send</button>
+    </div>
+    <textarea id="rawBody" rows="4" placeholder='{"item": "Skyrim.esm|0x00000F", "count": 100}'></textarea>
+    <div class="log" id="rawOut" style="margin-top:6px;max-height:220px"><div class="empty">Response appears here.</div></div>
+  </section>
+
+  <!-- Logs -->
+  <section class="wide">
+    <h2>Activity <span><button class="small" onclick="reqLog.innerHTML='';evLog.innerHTML=''">Clear</button></span></h2>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      <div><div class="meta" style="color:var(--dim);margin-bottom:4px">Requests</div><div class="log" id="reqLog"></div></div>
+      <div><div class="meta" style="color:var(--dim);margin-bottom:4px">Game events (WebSocket)</div><div class="log" id="evLog"></div></div>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const seg = (s) => encodeURIComponent(String(s));
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtHour = (h) => { h = +h; return `${String(Math.floor(h)).padStart(2,'0')}:${String(Math.round((h%1)*60)).padStart(2,'0')}`; };
+const target = () => $('actionTarget').value.trim() || 'player';
+const time = () => new Date().toLocaleTimeString();
+
+// ---- connection settings ---------------------------------------------------
+const defaultHost = location.protocol.startsWith('http') ? location.origin : 'http://127.0.0.1:8790';
+$('host').value = localStorage.getItem('skyapi.host') || defaultHost;
+$('token').value = localStorage.getItem('skyapi.token') || new URLSearchParams(location.search).get('token') || '';
+const base = () => $('host').value.replace(/\/+$/, '') + '/api/v1';
+
+function setPill(el, text, cls) { el.textContent = text; el.className = 'pill ' + (cls || ''); }
+
+function logRequest(method, path, status, body, ms) {
+  const div = document.createElement('div');
+  div.className = 'entry';
+  const cls = status ? 's' + String(status)[0] : 's5';
+  div.innerHTML = `<pre><span class="meta">${time()}</span> <b class="${cls}">${status || 'ERR'}</b> ${esc(method)} ${esc(path)} <span class="meta">${ms}ms</span>` +
+    (status >= 400 || !status ? `\n<span class="s4">${esc(body?.error ?? JSON.stringify(body))}</span>` : '') + `</pre>`;
+  reqLog.prepend(div);
+  while (reqLog.childElementCount > 200) reqLog.lastChild.remove();
+}
+
+// ---- HTTP ------------------------------------------------------------------
+async function call(method, path, body) {
+  const t0 = performance.now();
+  let res, data;
+  try {
+    res = await fetch(base() + path, {
+      method,
+      headers: { 'Authorization': 'Bearer ' + $('token').value, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const text = await res.text();
+    try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  } catch (e) {
+    logRequest(method, path, 0, { error: e.message + ' (is the game running and the host right?)' }, Math.round(performance.now() - t0));
+    throw e;
+  }
+  logRequest(method, path, res.status, data, Math.round(performance.now() - t0));
+  if (!res.ok) { const err = new Error(data?.error || res.statusText); err.status = res.status; err.data = data; throw err; }
+  return data;
+}
+
+// ---- connect + events ----------------------------------------------------------
+let ws;
+async function connect() {
+  localStorage.setItem('skyapi.host', $('host').value);
+  localStorage.setItem('skyapi.token', $('token').value);
+  try {
+    const s = await call('GET', '/status');
+    setPill($('status'), 'connected', 'ok');
+    setPill($('gameInfo'), `Skyrim ${s.gameVersion} · ${s.inWorld ? 'in game' : s.dataLoaded ? 'main menu' : 'loading'}${s.paused ? ' · paused' : ''}`,
+      s.inWorld ? 'ok' : 'warn');
+    openEvents();
+    if (s.inWorld) { loadPlayer(); loadInventory(); getFov(); }
+  } catch (e) {
+    setPill($('status'), e.status === 401 ? 'bad token' : 'unreachable', 'err');
+  }
+}
+
+function openEvents() {
+  if (ws) ws.close();
+  const url = base().replace(/^http/, 'ws') + '/events?token=' + encodeURIComponent($('token').value);
+  ws = new WebSocket(url);
+  ws.onopen = () => setPill($('wsStatus'), 'events: live', 'ok');
+  ws.onclose = () => setPill($('wsStatus'), 'events: off', 'err');
+  ws.onmessage = (m) => {
+    let ev; try { ev = JSON.parse(m.data); } catch { return; }
+    if (ev.type !== 'event') return;
+    const d = ev.data || {};
+    const summary = {
+      death: () => `${d.name || d.actor} died` + (d.killer ? ` (killer ${d.killer})` : ''),
+      hit: () => `${d.attackerName || d.attacker} hit ${d.targetName || d.target}`,
+      equip: () => `equipped ${d.item?.name || d.item?.formId}`,
+      unequip: () => `unequipped ${d.item?.name || d.item?.formId}`,
+      inventory: () => `${d.count > 0 ? '+' : ''}${d.count} ${d.item?.name || d.item?.formId}`,
+      menu: () => `${d.menu} ${d.open ? 'opened' : 'closed'}`,
+    }[ev.event];
+    const div = document.createElement('div');
+    div.className = 'entry';
+    div.innerHTML = `<pre><span class="meta">${time()}</span> <span class="tag">${esc(ev.event)}</span> ${esc(summary ? summary() : JSON.stringify(d))}</pre>`;
+    evLog.prepend(div);
+    while (evLog.childElementCount > 300) evLog.lastChild.remove();
+    if (ev.event === 'gameLoaded') { connect(); }
+    if (['equip', 'unequip', 'inventory'].includes(ev.event)) scheduleInventoryRefresh();
+  };
+}
+let invTimer;
+function scheduleInventoryRefresh() { clearTimeout(invTimer); invTimer = setTimeout(() => { if (inventoryCache) loadInventory(); }, 400); }
+
+// ---- player -------------------------------------------------------------
+async function loadPlayer() {
+  const p = await call('GET', '/player');
+  const a = p.actor || {};
+  const f = (n) => typeof n === 'number' ? Math.round(n * 10) / 10 : n;
+  const rows = [
+    ['Name', p.name], ['Level', a.level], ['Race', a.race?.name],
+    ['Health / Magicka / Stamina', `${f(a.health)} / ${f(a.magicka)} / ${f(a.stamina)}`],
+    ['Cell', p.cell?.name || p.cell?.formId], ['Location', p.location?.name],
+    ['Position', (p.position || []).map(v => Math.round(v)).join(', ')],
+  ];
+  $('player').innerHTML = rows.map(([k, v]) => `<span>${k}</span><span>${esc(v ?? '—')}</span>`).join('');
+}
+async function setAV() {
+  await call('POST', `/actors/${seg(target())}/av`, { name: $('avName').value, value: +$('avValue').value, op: $('avOp').value });
+  if (target() === 'player') loadPlayer();
+}
+
+// ---- world / camera -------------------------------------------------------
+const setTime = () => call('PUT', '/world/time', { hour: +$('hour').value });
+const setWeather = () => call('PUT', '/world/weather', { weather: $('weather').value.trim() });
+async function getFov() {
+  const r = await call('GET', '/camera/fov');
+  $('fovWorld').value = $('fovWorldOut').textContent = Math.round(r.world);
+  $('fovFirst').value = $('fovFirstOut').textContent = Math.round(r.firstPerson);
+}
+const setFov = () => call('PUT', '/camera/fov', { world: +$('fovWorld').value, firstPerson: +$('fovFirst').value, persist: $('fovPersist').checked });
+
+// ---- form search ------------------------------------------------------------
+const ITEM_TYPES = ['WEAP', 'ARMO', 'AMMO', 'ALCH', 'INGR', 'BOOK', 'MISC', 'SCRL', 'SLGM', 'KEYM', 'LIGH'];
+const EQUIP_TYPES = ['WEAP', 'ARMO', 'AMMO', 'SPEL', 'LIGH'];
+async function searchForms() {
+  const q = new URLSearchParams();
+  if ($('searchName').value.trim()) q.set('name', $('searchName').value.trim());
+  if ($('searchType').value) q.set('type', $('searchType').value);
+  q.set('limit', '100');
+  const r = await call('GET', '/forms?' + q);
+  const el = $('results');
+  if (!r.results.length) { el.innerHTML = '<div class="empty">No matches. Editor-ID search only works for some types unless powerofthree\'s Tweaks is installed.</div>'; return; }
+  el.innerHTML = '';
+  for (const f of r.results) {
+    const row = document.createElement('div');
+    row.className = 'item';
+    row.innerHTML = `<span class="tag">${esc(f.type)}</span><span class="name" title="${esc(f.editorId || '')}">${esc(f.name || f.editorId || '(unnamed)')}</span><span class="meta">${esc(f.formId)}</span>`;
+    const btn = (label, fn, cls) => { const b = document.createElement('button'); b.className = 'small ' + (cls || ''); b.textContent = label; b.onclick = fn; row.append(b); };
+    const id = f.formId, count = () => Math.max(1, +$('itemCount').value || 1);
+    if (ITEM_TYPES.includes(f.type)) btn('Add', () => call('POST', `/actors/${seg(target())}/inventory`, { item: id, count: count() }));
+    if (EQUIP_TYPES.includes(f.type)) btn('Equip', () => call('POST', `/actors/${seg(target())}/equip`, { item: id }));
+    if (f.type === 'PERK') btn('Add perk', () => call('POST', `/actors/${seg(target())}/perks`, { perk: id }).then(loadPerks));
+    if (f.type === 'SPEL') btn('Learn', () => call('POST', `/actors/${seg(target())}/spells`, { spell: id }));
+    if (f.type === 'WTHR') btn('Force', () => call('PUT', '/world/weather', { weather: id }));
+    if (['NPC_', 'LVLN'].includes(f.type) || ITEM_TYPES.includes(f.type))
+      btn('Spawn', () => call('POST', '/spawn', { form: id, count: count(), combat: $('spawnHostile').checked }).then(loadActors));
+    btn('Copy', () => navigator.clipboard?.writeText(id));
+    el.append(row);
+  }
+}
+$('searchName').addEventListener('keydown', e => { if (e.key === 'Enter') searchForms(); });
+
+// ---- inventory ------------------------------------------------------------
+let inventoryCache = null;
+async function loadInventory() {
+  const r = await call('GET', `/actors/${seg(target())}/inventory`);
+  inventoryCache = r.items.sort((a, b) => (b.worn - a.worn) || String(a.name).localeCompare(String(b.name)));
+  renderInventory();
+}
+function renderInventory() {
+  const el = $('inventory');
+  if (!inventoryCache) return;
+  const filter = $('invFilter').value.toLowerCase();
+  const items = inventoryCache.filter(i => (!$('wornOnly').checked || i.worn) && (!filter || String(i.name).toLowerCase().includes(filter)));
+  if (!items.length) { el.innerHTML = '<div class="empty">Nothing here.</div>'; return; }
+  el.innerHTML = '';
+  for (const i of items) {
+    const row = document.createElement('div');
+    row.className = 'item';
+    row.innerHTML = `<span class="tag">${esc(i.type)}</span><span class="name ${i.worn ? 'worn' : ''}">${esc(i.name || i.formId)}${i.worn ? ' ●' : ''}</span><span class="meta">×${i.count}</span>`;
+    const b = (label, fn, cls) => { const x = document.createElement('button'); x.className = 'small ' + (cls || ''); x.textContent = label; x.onclick = fn; row.append(x); };
+    if (EQUIP_TYPES.includes(i.type))
+      b(i.worn ? 'Unequip' : 'Equip', () => call('POST', `/actors/${seg(target())}/${i.worn ? 'unequip' : 'equip'}`, { item: i.formId }).then(loadInventory));
+    b('−1', () => call('DELETE', `/actors/${seg(target())}/inventory/${seg(i.formId)}?count=1`).then(loadInventory));
+    b('Remove', () => call('DELETE', `/actors/${seg(target())}/inventory/${seg(i.formId)}`).then(loadInventory), 'danger');
+    el.append(row);
+  }
+}
+$('wornOnly').onchange = renderInventory;
+
+// ---- perks --------------------------------------------------------------------
+async function loadPerks() {
+  const r = await call('GET', `/actors/${seg(target())}/perks`);
+  const el = $('perks');
+  if (!r.perks.length) { el.innerHTML = '<div class="empty">No perks.</div>'; return; }
+  el.innerHTML = '';
+  for (const p of r.perks.sort((a, b) => String(a.name).localeCompare(String(b.name)))) {
+    const row = document.createElement('div');
+    row.className = 'item';
+    row.innerHTML = `<span class="name">${esc(p.name || p.editorId || p.formId)}</span><span class="meta">${esc(p.formId)}</span>`;
+    const x = document.createElement('button');
+    x.className = 'small danger'; x.textContent = 'Remove';
+    x.onclick = () => call('DELETE', `/actors/${seg(target())}/perks/${seg(p.formId)}`).then(loadPerks);
+    row.append(x);
+    el.append(row);
+  }
+}
+
+// ---- actors -----------------------------------------------------------------
+async function loadActors() {
+  const r = await call('GET', '/actors?radius=' + (+$('radius').value || 4096));
+  const el = $('actors');
+  const actors = r.actors.filter(a => a.refId !== '0x00000014');
+  if (!actors.length) { el.innerHTML = '<div class="empty">No actors nearby.</div>'; return; }
+  el.innerHTML = '';
+  for (const a of actors) {
+    const row = document.createElement('div');
+    row.className = 'item';
+    const st = a.actor || {};
+    row.innerHTML = `<span class="name" title="${esc(a.refId)}">${esc(a.name || a.base?.name || a.refId)}</span>` +
+      `<span class="meta">${st.dead ? 'dead' : 'L' + st.level + ' ' + Math.round(st.health) + 'hp'}${st.hostileToPlayer ? ' ⚔' : ''}</span>`;
+    const b = (label, fn, cls) => { const x = document.createElement('button'); x.className = 'small ' + (cls || ''); x.textContent = label; x.onclick = fn; row.append(x); };
+    const ref = seg(a.refId);
+    b('Use', () => { $('actionTarget').value = a.refId; loadInventory(); loadPerks(); });
+    if (st.dead) b('Revive', () => call('POST', `/actors/${ref}/resurrect`).then(loadActors));
+    else { b('Fight', () => call('POST', `/actors/${ref}/combat`, {})); b('Kill', () => call('POST', `/actors/${ref}/kill`).then(loadActors), 'danger'); }
+    b('Delete', () => call('DELETE', `/actors/${ref}`).then(loadActors), 'danger');
+    el.append(row);
+  }
+}
+
+// ---- console ---------------------------------------------------------------
+async function runConsole() {
+  const command = $('consoleCmd').value.trim();
+  if (!command) return;
+  const body = { command };
+  if ($('consoleTarget').value.trim()) body.target = $('consoleTarget').value.trim();
+  const out = $('consoleOut');
+  if (out.querySelector('.empty')) out.innerHTML = '';
+  const div = document.createElement('div');
+  div.className = 'entry';
+  try {
+    const r = await call('POST', '/console', body);
+    div.innerHTML = `<pre><b>&gt; ${esc(command)}</b>\n${esc(r.output || '(no output)')}</pre>`;
+  } catch (e) {
+    div.innerHTML = `<pre><b>&gt; ${esc(command)}</b>\n<span class="s4">${esc(e.message)}</span></pre>`;
+  }
+  out.prepend(div);
+}
+
+// ---- settings ----------------------------------------------------------------
+async function searchSettings() {
+  const q = new URLSearchParams();
+  if ($('settingSearch').value.trim()) q.set('name', $('settingSearch').value.trim());
+  if ($('settingCol').value) q.set('collection', $('settingCol').value);
+  const r = await call('GET', '/settings?' + q);
+  const el = $('settings');
+  if (!r.settings.length) { el.innerHTML = '<div class="empty">No matching settings.</div>'; return; }
+  el.innerHTML = '';
+  for (const s of r.settings.slice(0, 300)) {
+    const row = document.createElement('div');
+    row.className = 'item';
+    row.innerHTML = `<span class="tag">${esc(s.collection)}</span><span class="name" title="${esc(s.name)}">${esc(s.name)}</span>`;
+    const input = document.createElement('input');
+    const isBool = typeof s.value === 'boolean';
+    if (isBool) { input.type = 'checkbox'; input.checked = s.value; }
+    else { input.value = s.value ?? ''; input.style.width = '110px'; input.disabled = typeof s.value === 'string' && !/^-?[\d.]+$/.test(s.value); }
+    const save = document.createElement('button');
+    save.className = 'small'; save.textContent = 'Set';
+    save.onclick = async () => {
+      const value = isBool ? input.checked : Number(input.value);
+      const res = await call('PUT', `/settings/${seg(s.name)}`, { value, persist: $('settingPersist').checked });
+      if (isBool) input.checked = res.value; else input.value = res.value;
+    };
+    row.append(input, save);
+    el.append(row);
+  }
+  if (r.settings.length > 300) el.insertAdjacentHTML('beforeend', `<div class="empty">${r.settings.length - 300} more — refine the search.</div>`);
+}
+
+// ---- raw -------------------------------------------------------------------------
+async function sendRaw() {
+  let body;
+  const text = $('rawBody').value.trim();
+  if (text && $('rawMethod').value !== 'GET') {
+    try { body = JSON.parse(text); } catch (e) { $('rawOut').innerHTML = `<pre class="s4">Body is not valid JSON: ${esc(e.message)}</pre>`; return; }
+  }
+  let path = $('rawPath').value.trim();
+  if (!path.startsWith('/')) path = '/' + path;
+  path = path.replace(/^\/api\/v1/, '');
+  try {
+    const r = await call($('rawMethod').value, path, body);
+    $('rawOut').innerHTML = `<pre>${esc(JSON.stringify(r, null, 2))}</pre>`;
+  } catch (e) {
+    $('rawOut').innerHTML = `<pre class="s4">${esc(e.status ? e.status + ' ' : '')}${esc(JSON.stringify(e.data ?? e.message, null, 2))}</pre>`;
+  }
+}
+
+// ---- wiring -------------------------------------------------------------------------
+const reqLog = $('reqLog'), evLog = $('evLog');
+$('connect').onclick = connect;
+$('token').addEventListener('keydown', e => { if (e.key === 'Enter') connect(); });
+window.addEventListener('unhandledrejection', e => e.preventDefault()); // errors are already shown in the request log
+if ($('token').value) connect();
+</script>
+</body>
+</html>
