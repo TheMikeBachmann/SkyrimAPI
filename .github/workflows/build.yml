@@ -7,6 +7,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Creating a release on v* tags needs write access; GITHUB_TOKEN is read-only by default.
+permissions:
+  contents: write
+
 jobs:
   windows-msvc:
     runs-on: windows-latest
