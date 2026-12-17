@@ -250,6 +250,10 @@ Open a WebSocket at `ws://<host>:<port>/api/v1/events`. The server pushes:
 | `equip` / `unequip` (player) | `actor`, `item` (form) |
 | `inventory` (player) | `item`, `count` (negative when removed), `from`, `to` |
 | `menu` | `menu`, `open` |
+| `stat` | `stat` (a tracked misc stat, e.g. `Locations Discovered`), `value` (new total) |
+| `location` (player) | `from`, `to` (location forms; null in the wilderness) |
+| `furniture` (player) | `furniture` (base form), `ref`, `name`, `enter` (true sitting down, false getting up) |
+| `quest` | `quest` (form ID), `name`, `editorId`, `stage` |
 
 Send the text `ping` to get `{"type": "pong"}`.
 

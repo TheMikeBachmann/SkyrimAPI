@@ -145,7 +145,7 @@ Wherever a form or reference is expected, any of these work:
 | GET/PUT | `/settings/{name}` | `{value, persist}` | INI names include the section, e.g. `fDefaultWorldFOV:Display`. `persist` writes the INI file. |
 | GET/PUT | `/camera/fov` | `{world, firstPerson, persist}` | |
 | POST | `/camera/view` | `{mode: "first"\|"third"}` | |
-| WS | `/events` | | Events: `death`, `hit`, `equip`, `unequip`, `inventory`, `menu`, `dataLoaded`, `gameLoaded`. Sending `ping` returns `pong`. |
+| WS | `/events` | | Events: `death`, `hit`, `equip`, `unequip`, `inventory`, `menu`, `stat` (tracked misc stat changed), `location` (player changed location), `furniture` (player sat down or got up), `quest` (stage set), `dataLoaded`, `gameLoaded`. Sending `ping` returns `pong`. |
 
 ### Item properties
 

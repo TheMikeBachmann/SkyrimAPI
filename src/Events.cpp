@@ -31,7 +31,11 @@ namespace
 		public RE::BSTEventSink<RE::TESHitEvent>,
 		public RE::BSTEventSink<RE::TESEquipEvent>,
 		public RE::BSTEventSink<RE::TESContainerChangedEvent>,
-		public RE::BSTEventSink<RE::MenuOpenCloseEvent>
+		public RE::BSTEventSink<RE::MenuOpenCloseEvent>,
+		public RE::BSTEventSink<RE::TESTrackedStatsEvent>,
+		public RE::BSTEventSink<RE::TESActorLocationChangeEvent>,
+		public RE::BSTEventSink<RE::TESFurnitureEvent>,
+		public RE::BSTEventSink<RE::TESQuestStageEvent>
 	{
 	public:
 		static Sinks* Get()
@@ -81,6 +85,49 @@ namespace
 			return Ctrl::kContinue;
 		}
 
+		// A misc stat the game tracks changed ("Locations Discovered", "Dragon
+		// Souls Collected", "Bunnies Slaughtered"...); value is the new total.
+		Ctrl ProcessEvent(const RE::TESTrackedStatsEvent* e, RE::BSTEventSource<RE::TESTrackedStatsEvent>*) override
+		{
+			if (e && e->stat.c_str()) {
+				Send("stat", { { "stat", e->stat.c_str() }, { "value", e->value } });
+			}
+			return Ctrl::kContinue;
+		}
+
+		Ctrl ProcessEvent(const RE::TESActorLocationChangeEvent* e, RE::BSTEventSource<RE::TESActorLocationChangeEvent>*) override
+		{
+			if (e && IsPlayer(e->actor.get())) {
+				Send("location", { { "from", forms::Describe(e->oldLoc) }, { "to", forms::Describe(e->newLoc) } });
+			}
+			return Ctrl::kContinue;
+		}
+
+		// The player sat down on, or got up from, furniture: chairs, thrones,
+		// beds, crafting stations, the lumber mill, a woodchopping block...
+		Ctrl ProcessEvent(const RE::TESFurnitureEvent* e, RE::BSTEventSource<RE::TESFurnitureEvent>*) override
+		{
+			if (e && IsPlayer(e->actor.get()) && e->targetFurniture) {
+				const bool enter = e->type.underlying() == static_cast<std::uint32_t>(RE::TESFurnitureEvent::FurnitureEventType::kEnter);
+				Send("furniture", { { "furniture", forms::Describe(e->targetFurniture->GetBaseObject()) },
+									  { "ref", Id(e->targetFurniture.get()) }, { "name", Name(e->targetFurniture.get()) },
+									  { "enter", enter } });
+			}
+			return Ctrl::kContinue;
+		}
+
+		Ctrl ProcessEvent(const RE::TESQuestStageEvent* e, RE::BSTEventSource<RE::TESQuestStageEvent>*) override
+		{
+			if (e) {
+				auto        quest = RE::TESForm::LookupByID<RE::TESQuest>(e->formID);
+				const char* name = quest ? quest->GetName() : nullptr;
+				const char* edid = quest ? quest->GetFormEditorID() : nullptr;
+				Send("quest", { { "quest", forms::FormIDString(e->formID) }, { "name", name ? name : "" },
+								  { "editorId", edid ? edid : "" }, { "stage", e->stage } });
+			}
+			return Ctrl::kContinue;
+		}
+
 		Ctrl ProcessEvent(const RE::MenuOpenCloseEvent* e, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
 		{
 			if (e) {
@@ -101,6 +148,10 @@ namespace api
 			holder->AddEventSink<RE::TESHitEvent>(sinks);
 			holder->AddEventSink<RE::TESEquipEvent>(sinks);
 			holder->AddEventSink<RE::TESContainerChangedEvent>(sinks);
+			holder->AddEventSink<RE::TESTrackedStatsEvent>(sinks);
+			holder->AddEventSink<RE::TESActorLocationChangeEvent>(sinks);
+			holder->AddEventSink<RE::TESFurnitureEvent>(sinks);
+			holder->AddEventSink<RE::TESQuestStageEvent>(sinks);
 		}
 		if (auto ui = RE::UI::GetSingleton()) {
 			ui->AddEventSink<RE::MenuOpenCloseEvent>(sinks);
