@@ -473,6 +473,38 @@ namespace
 			return { { "shown", "notification" }, { "text", text } };
 		});
 
+		// -- map marker (experimental) -------------------------------------
+		// The player's custom map marker is a reference the game moves when the
+		// player places it on the map. Moving it puts a waypoint on the map and
+		// compass. It only exists once the player has placed a marker at least
+		// once in this save, so PUT refuses until then.
+		add("GET", "/api/v1/map/marker", true, [](Ctx&) -> json {
+			auto ref = RE::PlayerCharacter::GetSingleton()->GetInfoRuntimeData().playerMapMarker.get();
+			if (!ref) {
+				return { { "placed", false } };
+			}
+			const auto pos = ref->GetPosition();
+			return { { "placed", !ref->IsDisabled() }, { "position", { pos.x, pos.y, pos.z } }, { "worldspace", forms::Describe(ref->GetWorldspace()) } };
+		});
+
+		add("PUT", "/api/v1/map/marker", true, [](Ctx& c) -> json {
+			const auto& pos = c.require("position");
+			if (!pos.is_array() || pos.size() != 3 || !pos[0].is_number() || !pos[1].is_number() || !pos[2].is_number()) {
+				throw ApiError(400, "'position' must be [x, y, z]");
+			}
+			auto ref = RE::PlayerCharacter::GetSingleton()->GetInfoRuntimeData().playerMapMarker.get();
+			if (!ref) {
+				throw ApiError(409, "this save has no custom map marker yet: place one on the map once (anywhere), then it can be moved",
+					"no_marker", json::array());
+			}
+			ref->SetPosition(RE::NiPoint3{ pos[0].get<float>(), pos[1].get<float>(), pos[2].get<float>() });
+			if (ref->IsDisabled()) {
+				ref->Enable(false);
+			}
+			const auto now = ref->GetPosition();
+			return { { "placed", true }, { "position", { now.x, now.y, now.z } } };
+		});
+
 		// -- forms ---------------------------------------------------------
 		add("GET", "/api/v1/forms/{id}", false, [](Ctx& c) -> json {
 			const auto& id = c.require("id");

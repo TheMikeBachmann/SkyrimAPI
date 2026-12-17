@@ -133,7 +133,8 @@ Other errors have no `code`:
 
 ### Player and actors (world)
 
-- `GET /player` → the player's reference description, plus `location`.
+- `GET /player` → the player's reference description, plus `location`. References outdoors also carry `worldspace`.
+- `GET /map/marker` → `{"placed", "position", "worldspace"}`: the player's custom map marker. `PUT /map/marker` body `{"position": [x, y, z]}` moves it (experimental); `409 no_marker` until the player has placed one on the map in this save.
 - `GET /actors?radius=<units>` → `{"actors": [ref...], "radius": r}`: loaded actors within `radius` game units of the player (default 4096, about 60 m). Includes the player.
 - `GET /actors/{ref}` → reference description.
 - `DELETE /actors/{ref}` → disables and deletes the reference. Refuses the player. Refuses with `409` (`code: "actor_dying"`) an actor that died in the last 10 seconds or is still dying, because deleting one mid death animation crashes the game: wait and retry. Permanent; confirm with the user before deleting anything they did not spawn themselves.

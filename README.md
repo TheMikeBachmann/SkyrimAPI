@@ -114,7 +114,9 @@ Wherever a form or reference is expected, any of these work:
 | POST | `/notify` | `{text, sound, box}` | Shows `text` (up to 200 characters) in the top-left corner, like "Quest added". `box: true` shows a message box instead, which pauses the game until it is closed. `sound` is an optional sound descriptor editor ID. |
 | GET | `/forms` | `?name=&type=&limit=` | Search by name or editor ID. `type` is a record signature: `WEAP`, `ARMO`, `NPC_`, `PERK`, `SPEL`, `ALCH`, `WTHR`… |
 | GET | `/forms/{id}` | | |
-| GET | `/player` | | Position, cell, location, stats. |
+| GET | `/player` | | Position, cell, worldspace (outdoors), location, stats. |
+| GET | `/map/marker` | | The player's custom map marker: `placed`, `position`, `worldspace`. |
+| PUT | `/map/marker` | `{position:[x,y,z]}` | **Experimental.** Moves the custom map marker (map and compass waypoint) there. `409 no_marker` until the player has placed a marker once in this save. |
 | GET | `/actors` | `?radius=4096` | Loaded actors near the player. |
 | GET | `/actors/{ref}` | | |
 | DELETE | `/actors/{ref}` | | Disable and delete a reference. Refuses (`409`, code `actor_dying`) an actor that is dying, in a kill move, or died less than 10 s ago: deleting it mid death animation crashes the game. |
