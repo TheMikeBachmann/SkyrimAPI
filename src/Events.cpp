@@ -35,7 +35,8 @@ namespace
 		public RE::BSTEventSink<RE::TESTrackedStatsEvent>,
 		public RE::BSTEventSink<RE::TESActorLocationChangeEvent>,
 		public RE::BSTEventSink<RE::TESFurnitureEvent>,
-		public RE::BSTEventSink<RE::TESQuestStageEvent>
+		public RE::BSTEventSink<RE::TESQuestStageEvent>,
+		public RE::BSTEventSink<RE::TESActivateEvent>
 	{
 	public:
 		static Sinks* Get()
@@ -128,6 +129,17 @@ namespace
 			return Ctrl::kContinue;
 		}
 
+		// The player used something: a door, lever, chest, activator, item in the world...
+		Ctrl ProcessEvent(const RE::TESActivateEvent* e, RE::BSTEventSource<RE::TESActivateEvent>*) override
+		{
+			if (e && IsPlayer(e->actionRef.get()) && e->objectActivated) {
+				auto ref = e->objectActivated.get();
+				Send("activate", { { "actor", Id(e->actionRef.get()) }, { "ref", Id(ref) }, { "name", Name(ref) },
+									 { "base", forms::Describe(ref->GetBaseObject()) } });
+			}
+			return Ctrl::kContinue;
+		}
+
 		Ctrl ProcessEvent(const RE::MenuOpenCloseEvent* e, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
 		{
 			if (e) {
@@ -152,6 +164,7 @@ namespace api
 			holder->AddEventSink<RE::TESActorLocationChangeEvent>(sinks);
 			holder->AddEventSink<RE::TESFurnitureEvent>(sinks);
 			holder->AddEventSink<RE::TESQuestStageEvent>(sinks);
+			holder->AddEventSink<RE::TESActivateEvent>(sinks);
 		}
 		if (auto ui = RE::UI::GetSingleton()) {
 			ui->AddEventSink<RE::MenuOpenCloseEvent>(sinks);
