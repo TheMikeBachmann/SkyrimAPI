@@ -302,6 +302,14 @@ def route(method, path, q, body):
         return {"world": state["fov"][0], "firstPerson": state["fov"][1]}
     if p == ["camera", "view"]:
         return {"mode": get("mode")}
+    if p == ["notify"]:
+        text = get("text")
+        if not isinstance(text, str) or not text:
+            raise Error(400, "'text' must be a non-empty string")
+        if len(text) > 200:
+            raise Error(400, f"'text' is {len(text)} characters; at most 200 fit on screen")
+        print(f"(mock) on screen: {text}", flush=True)
+        return {"shown": "box" if get("box") else "notification", "text": text}
     if p == ["console"]:
         return {"command": get("command"), "output": f"(mock) ran: {get('command')}\n"}
     if p == ["settings"]:

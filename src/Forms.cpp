@@ -132,6 +132,9 @@ namespace forms
 		if (auto cell = a_ref->GetParentCell()) {
 			j["cell"] = Describe(cell);
 		}
+		if (auto ws = a_ref->GetWorldspace()) {  // null indoors
+			j["worldspace"] = Describe(ws);
+		}
 		if (auto actor = a_ref->As<RE::Actor>()) {
 			auto avo = actor->AsActorValueOwner();
 			j["actor"] = {

@@ -2,6 +2,8 @@
 
 #include <cmath>
 #include <cstring>
+#include <mutex>
+#include <unordered_map>
 
 namespace game
 {
@@ -34,6 +36,32 @@ namespace game
 			}
 		}
 		return output;
+	}
+
+	namespace
+	{
+		using Clock = std::chrono::steady_clock;
+		std::mutex                                     g_deathLock;
+		std::unordered_map<RE::FormID, Clock::time_point> g_deaths;
+		constexpr auto                                 kForgetDeathsAfter = 5min;
+	}
+
+	void NoteDeath(RE::FormID a_id)
+	{
+		std::scoped_lock l{ g_deathLock };
+		const auto       now = Clock::now();
+		std::erase_if(g_deaths, [&](const auto& kv) { return now - kv.second > kForgetDeathsAfter; });
+		g_deaths[a_id] = now;
+	}
+
+	std::optional<float> SecondsSinceDeath(RE::FormID a_id)
+	{
+		std::scoped_lock l{ g_deathLock };
+		auto             it = g_deaths.find(a_id);
+		if (it == g_deaths.end()) {
+			return std::nullopt;
+		}
+		return std::chrono::duration<float>(Clock::now() - it->second).count();
 	}
 
 	RE::NiPoint3 PointInFront(RE::TESObjectREFR* a_ref, float a_distance)

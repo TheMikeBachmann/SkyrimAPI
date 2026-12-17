@@ -12,4 +12,11 @@ namespace game
 
 	// Point a_distance units in front of a_ref, at its height.
 	RE::NiPoint3 PointInFront(RE::TESObjectREFR* a_ref, float a_distance);
+
+	// Death times, recorded by the death event sink. Deleting an actor while its
+	// death animation / ragdoll is still running crashes the game, so DELETE
+	// checks these. Thread safe.
+	void NoteDeath(RE::FormID a_id);
+	// Seconds since a_id died, if it died recently (within the last few minutes).
+	std::optional<float> SecondsSinceDeath(RE::FormID a_id);
 }

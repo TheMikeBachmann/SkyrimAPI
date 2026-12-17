@@ -115,7 +115,7 @@ Other errors have no `code`:
 | 404 `"no such endpoint"` | Wrong path. 405 means the path exists but not with that method. |
 | 409 | No save loaded (see Game state), or equipping an item the actor lacks with `addIfMissing: false`. |
 | 503 | Game data still loading. |
-| 504 | The game did not handle the request in time, usually a loading screen. The action may still happen once loading ends, so check state before retrying. |
+| 504 | The game did not handle the request in time, usually a loading screen or a paused game. With `"code": "not_run"` the request was dropped and did nothing: wait a moment and retry. With `"still_running"` it did start, so check state before retrying. |
 
 ## Endpoints
 
@@ -127,12 +127,17 @@ Other errors have no `code`:
 - `GET /forms?name=<text>&type=<TYPE>&limit=<n>` → `{"results": [form...], "count": n}`. At least one of `name` or `type` is required. `name` is a case-insensitive substring match against display names and editor IDs. `limit` defaults to 50 (max 1000). Always pass `type` when you know it: it is much faster and avoids unrelated matches. If nothing matches, the response also has `suggestions` with fuzzy matches.
 - `GET /forms/{id}` → one form description. `{id}` takes any form format.
 
+### Messages (world)
+
+- `POST /notify` body `{"text": "<message>", "box": false, "sound": "<sound descriptor editor ID>"}` → shows the message in the corner of the player's screen (at most 200 characters). With `"box": true` it opens a message box instead, which pauses the game until the player closes it: use that only for important announcements.
+
 ### Player and actors (world)
 
-- `GET /player` → the player's reference description, plus `location`.
+- `GET /player` → the player's reference description, plus `location`. References outdoors also carry `worldspace`.
+- `GET /map/marker` → `{"placed", "position", "worldspace"}`: the player's custom map marker. `PUT /map/marker` body `{"position": [x, y, z]}` moves it (experimental); `409 no_marker` until the player has placed one on the map in this save.
 - `GET /actors?radius=<units>` → `{"actors": [ref...], "radius": r}`: loaded actors within `radius` game units of the player (default 4096, about 60 m). Includes the player.
 - `GET /actors/{ref}` → reference description.
-- `DELETE /actors/{ref}` → disables and deletes the reference. Refuses the player. Permanent; confirm with the user before deleting anything they did not spawn themselves.
+- `DELETE /actors/{ref}` → disables and deletes the reference. Refuses the player. Refuses with `409` (`code: "actor_dying"`) an actor that died in the last 10 seconds or is still dying, because deleting one mid death animation crashes the game: wait and retry. Permanent; confirm with the user before deleting anything they did not spawn themselves.
 - `POST /actors/{ref}/kill` → kills the actor.
 - `POST /actors/{ref}/resurrect` body `{"resetInventory": false}` → brings a dead actor back.
 - `POST /actors/{ref}/combat` body `{"target": "<ref>"}` → makes the actor attack `target` (default: the player).
@@ -167,7 +172,7 @@ Actor values are named stats: `Health`, `Magicka`, `Stamina`, `HealRate`, `Magic
 - `POST /actors/{ref}/inventory` body `{"item": "<form>", "count": 1, "properties": {...}}` → `{"item", "added"}`, plus `"items": [{"item", "properties"}]` listing each copy when `properties` or a leveled list is used (then `count` is at most 100). Gold is `0x0000000F`. `item` may be a leveled item list (`LVLI`): it is rolled once per `count` at the player's level, and `items` shows what came out. A roll can produce nothing (`added: 0` and a `note`).
 - `DELETE /actors/{ref}/inventory/{item}?count=<n>` → `{"item", "removed"}`. Omit `count` to remove all.
 - `POST /actors/{ref}/equip` body `{"item": "<form>", "hand": "left"|"right", "addIfMissing": true, "force": false, "properties": {...}}` → `{"equipped"}`. Works for weapons, armor and spells. With `addIfMissing` (default true) the item is added first if the actor lacks it. `hand` matters for one-handed weapons and spells. `force: true` stops NPCs from swapping it back out. With `properties`, a new copy carrying them is always added and equipped (response adds `properties`). An `LVLI` is rolled once and the result equipped (response adds `rolledFrom`).
-- `POST /actors/{ref}/unequip` body `{"item": "<form>"}` → `{"unequipped", "ok"}`.
+- `POST /actors/{ref}/unequip` body `{"item": "<form>"}` → `{"unequipped", "ok"}`. `item` may be a spell (SPEL): it is taken out of the actor's hands.
 - `POST /actors/{ref}/unequip-all` → `{"unequipped": [form...]}`.
 
 ### World (world)
@@ -246,6 +251,10 @@ Open a WebSocket at `ws://<host>:<port>/api/v1/events`. The server pushes:
 | `equip` / `unequip` (player) | `actor`, `item` (form) |
 | `inventory` (player) | `item`, `count` (negative when removed), `from`, `to` |
 | `menu` | `menu`, `open` |
+| `stat` | `stat` (a tracked misc stat, e.g. `Locations Discovered`), `value` (new total) |
+| `location` (player) | `from`, `to` (location forms; null in the wilderness) |
+| `furniture` (player) | `furniture` (base form), `ref`, `name`, `enter` (true sitting down, false getting up) |
+| `quest` | `quest` (form ID), `name`, `editorId`, `stage` |
 
 Send the text `ping` to get `{"type": "pong"}`.
 

@@ -22,6 +22,12 @@ namespace
 
 	using api::ApiError;
 
+	// How long a dead actor must lie still before it may be deleted.
+	constexpr float kSettleAfterDeath = 10.0f;
+
+	// Longest on-screen message accepted by /notify; the HUD cuts off longer ones.
+	constexpr std::size_t kMaxNotifyLength = 200;
+
 	struct Ctx
 	{
 		json params = json::object();  // from the path, e.g. {ref}
@@ -440,6 +446,65 @@ namespace
 			};
 		});
 
+		// -- messages --------------------------------------------------------
+		add("POST", "/api/v1/notify", true, [](Ctx& c) -> json {
+			const auto& t = c.require("text");
+			if (!t.is_string()) {
+				throw ApiError(400, "'text' must be a string");
+			}
+			auto text = t.get<std::string>();
+			if (text.empty()) {
+				throw ApiError(400, "'text' is empty");
+			}
+			if (text.size() > kMaxNotifyLength) {
+				throw ApiError(400, std::format("'text' is {} characters; at most {} fit on screen", text.size(), kMaxNotifyLength));
+			}
+			const auto sound = c.get<std::string>("sound", "");
+			if (c.get<bool>("box", false)) {
+				// A message box pauses the game until the player closes it.
+				RE::DebugMessageBox(text.c_str());
+				if (!sound.empty()) {
+					RE::PlaySound(sound.c_str());
+				}
+				return { { "shown", "box" }, { "text", text } };
+			}
+			// Don't drop a message just because another one is still on screen.
+			RE::SendHUDMessage::ShowHUDMessage(text.c_str(), sound.empty() ? nullptr : sound.c_str(), false);
+			return { { "shown", "notification" }, { "text", text } };
+		});
+
+		// -- map marker (experimental) -------------------------------------
+		// The player's custom map marker is a reference the game moves when the
+		// player places it on the map. Moving it puts a waypoint on the map and
+		// compass. It only exists once the player has placed a marker at least
+		// once in this save, so PUT refuses until then.
+		add("GET", "/api/v1/map/marker", true, [](Ctx&) -> json {
+			auto ref = RE::PlayerCharacter::GetSingleton()->GetInfoRuntimeData().playerMapMarker.get();
+			if (!ref) {
+				return { { "placed", false } };
+			}
+			const auto pos = ref->GetPosition();
+			return { { "placed", !ref->IsDisabled() }, { "position", { pos.x, pos.y, pos.z } }, { "worldspace", forms::Describe(ref->GetWorldspace()) } };
+		});
+
+		add("PUT", "/api/v1/map/marker", true, [](Ctx& c) -> json {
+			const auto& pos = c.require("position");
+			if (!pos.is_array() || pos.size() != 3 || !pos[0].is_number() || !pos[1].is_number() || !pos[2].is_number()) {
+				throw ApiError(400, "'position' must be [x, y, z]");
+			}
+			auto ref = RE::PlayerCharacter::GetSingleton()->GetInfoRuntimeData().playerMapMarker.get();
+			if (!ref) {
+				throw ApiError(409, "this save has no custom map marker yet: place one on the map once (anywhere), then it can be moved",
+					"no_marker", json::array());
+			}
+			ref->SetPosition(RE::NiPoint3{ pos[0].get<float>(), pos[1].get<float>(), pos[2].get<float>() });
+			if (ref->IsDisabled()) {
+				ref->Enable(false);
+			}
+			const auto now = ref->GetPosition();
+			return { { "placed", true }, { "position", { now.x, now.y, now.z } } };
+		});
+
 		// -- forms ---------------------------------------------------------
 		add("GET", "/api/v1/forms/{id}", false, [](Ctx& c) -> json {
 			const auto& id = c.require("id");
@@ -466,9 +531,18 @@ namespace
 				}
 			}
 
-			json out = json::array();
-			auto collect = [&](RE::TESForm* f) {
-				if (!f || static_cast<int>(out.size()) >= limit) {
+			// Runs on the game thread, which is frozen meanwhile: stop after a
+			// budget and say the results are partial (narrow it with ?type=).
+			json       out = json::array();
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+			std::size_t checked = 0;
+			bool        partial = false;
+			auto        collect = [&](RE::TESForm* f) {
+				if (!f || partial || static_cast<int>(out.size()) >= limit) {
+					return;
+				}
+				if (++checked % 1024 == 0 && std::chrono::steady_clock::now() > deadline) {
+					partial = true;
 					return;
 				}
 				if (!needle.empty()) {
@@ -493,22 +567,23 @@ namespace
 				if (map) {
 					for (auto& [id, f] : *map) {
 						collect(f);
-						if (static_cast<int>(out.size()) >= limit) {
+						if (partial || static_cast<int>(out.size()) >= limit) {
 							break;
 						}
 					}
 				}
 			}
 			json result = { { "results", out }, { "count", out.size() } };
-			if (out.empty() && !needle.empty()) {
-				// No substring hit: offer fuzzy matches (typos, word order, "IronSword").
-				json fuzzy = json::array();
-				for (auto& f : suggest::Forms(c.require("name"), suggest::Want::Any, static_cast<std::size_t>(limit))) {
-					if (!type || f.value("type", "") == RE::FormTypeToString(*type)) {
-						fuzzy.push_back(std::move(f));
-					}
-				}
-				result["suggestions"] = std::move(fuzzy);
+			if (partial) {
+				result["partial"] = true;
+				spdlog::warn("forms: search for '{}' stopped after 500 ms ({} forms checked)", needle, checked);
+			}
+			if (out.empty() && !needle.empty() && !partial) {
+				// No substring hit: offer fuzzy matches (typos, word order, "IronSword"),
+				// of the requested type only. Time-limited in suggest.
+				const auto name = c.get<std::string>("name", "");
+				const auto n = static_cast<std::size_t>(std::min(limit, 20));
+				result["suggestions"] = type ? suggest::FormsOfType(name, *type, n) : suggest::Forms(json(name), suggest::Want::Any, n);
 			}
 			return result;
 		});
@@ -546,6 +621,22 @@ namespace
 			if (ref->IsPlayerRef()) {
 				throw ApiError(400, "refusing to delete the player");
 			}
+			// Crash guard: deleting an actor mid death animation / ragdoll / kill
+			// move crashes the game (seen: a Draugr deleted ~1.5 s after dying).
+			if (auto actor = ref->As<RE::Actor>()) {
+				const auto state = actor->AsActorState();
+				const bool dying = state && state->GetLifeState() == RE::ACTOR_LIFE_STATE::kDying;
+				const auto since = game::SecondsSinceDeath(actor->GetFormID());
+				if (dying || actor->IsInKillMove() || (since && *since < kSettleAfterDeath)) {
+					const char*      n = actor->GetDisplayFullName();
+					const std::string name = n && *n ? n : forms::FormIDString(actor->GetFormID());
+					spdlog::warn("guard: refused to delete {}: still dying", name);
+					throw ApiError(409,
+						std::format("refusing to delete {} while it is still dying (that crashes the game); try again in {:.0f} s",
+							name, std::max(1.0f, kSettleAfterDeath - (since ? *since : 0.0f))),
+						"actor_dying", json::array());
+				}
+			}
 			ref->Disable();
 			ref->SetDelete(true);
 			return { { "deleted", forms::FormIDString(ref->GetFormID()) } };
@@ -576,7 +667,14 @@ namespace
 				if (!pos->is_array() || pos->size() != 3) {
 					throw ApiError(400, "'position' must be [x, y, z]");
 				}
-				ref->SetPosition((*pos)[0].get<float>(), (*pos)[1].get<float>(), (*pos)[2].get<float>());
+				const RE::NiPoint3 to{ (*pos)[0].get<float>(), (*pos)[1].get<float>(), (*pos)[2].get<float>() };
+				if (auto actor = ref->As<RE::Actor>()) {
+					// Actors (the player included) need their character controller
+					// moved too, or they snap straight back to where they were.
+					actor->SetPosition(to, true);
+				} else {
+					ref->SetPosition(to);
+				}
 			} else {
 				ref->MoveTo(RequireRef(c, "target"));
 			}
@@ -842,7 +940,14 @@ namespace
 
 		add("POST", "/api/v1/actors/{ref}/unequip", true, [](Ctx& c) -> json {
 			auto actor = RequireActor(c);
-			auto item = RequireForm<RE::TESBoundObject>(c, "item", "an item", suggest::Want::Item);
+			// Spells aren't inventory items: take them out of the hands instead.
+			if (auto form = forms::Resolve(c.require("item")); form && form->Is(RE::FormType::Spell)) {
+				auto spell = form->As<RE::SpellItem>();
+				actor->InterruptCast(false);
+				actor->DeselectSpell(spell);
+				return { { "unequipped", forms::Describe(spell) }, { "ok", true } };
+			}
+			auto item = RequireForm<RE::TESBoundObject>(c, "item", "an item", suggest::Want::Equipable);
 			const bool ok = RE::ActorEquipManager::GetSingleton()->UnequipObject(actor, item, nullptr, 1, nullptr, false, false, true, true);
 			return { { "unequipped", forms::Describe(item) }, { "ok", ok } };
 		});
@@ -1073,11 +1178,22 @@ namespace
 		return routes;
 	}
 
-	Response RunOnGameThread(std::function<Response()> a_fn)
+	Response RunOnGameThread(std::function<Response()> a_fn, std::string a_what)
 	{
 		auto promise = std::make_shared<std::promise<Response>>();
 		auto future = promise->get_future();
-		SKSE::GetTaskInterface()->AddTask([promise, fn = std::move(a_fn)]() {
+		// A task the caller stopped waiting for is dropped rather than run late:
+		// the caller was told it failed and may well retry, so running it too would
+		// apply it twice (e.g. gold given twice). The game thread starting it and
+		// the caller giving up race on `state`; exactly one of them wins.
+		enum : int { kWaiting, kStarted, kDropped };
+		auto state = std::make_shared<std::atomic_int>(kWaiting);
+		SKSE::GetTaskInterface()->AddTask([promise, state, what = std::move(a_what), fn = std::move(a_fn)]() {
+			int expected = kWaiting;
+			if (!state->compare_exchange_strong(expected, kStarted)) {
+				spdlog::warn("dropped: {} (timed out before the game could run it)", what);
+				return;
+			}
 			try {
 				promise->set_value(fn());
 			} catch (const ApiError& e) {
@@ -1091,8 +1207,14 @@ namespace
 
 		const auto timeout = std::chrono::milliseconds(server::GetConfig().taskTimeoutMs);
 		if (future.wait_for(timeout) != std::future_status::ready) {
-			// The task stays queued and will still run; the caller just stops waiting.
-			return { 504, { { "error", "game did not process the request in time (loading screen?)" } } };
+			int expected = kWaiting;
+			if (state->compare_exchange_strong(expected, kDropped)) {
+				return { 504, { { "error", "game did not process the request in time (paused or loading?); it was not run" }, { "code", "not_run" } } };
+			}
+			// It started just now: it will finish, so wait for its answer.
+			if (future.wait_for(timeout) != std::future_status::ready) {
+				return { 504, { { "error", "the game started the request but it has not finished" }, { "code", "still_running" } } };
+			}
 		}
 		return future.get();
 	}
@@ -1145,9 +1267,33 @@ namespace api
 			ctx.query = a_query;
 			ctx.body = a_body.is_object() ? a_body : json::object();
 			const auto& handler = route.handler;
-			return RunOnGameThread([ctx = std::move(ctx), &handler]() mutable {
-				return Response{ 200, handler(ctx) };
-			});
+			// Crash log: changes are logged (and flushed) on the game thread right
+			// before they run. A "run:" line with no "done:" after it at the end of
+			// SkyrimAPI.log names the request that crashed the game.
+			const bool logIt = a_method != "GET";
+			const auto what = std::format("{} {}", a_method, a_path);
+			const auto sent = std::chrono::steady_clock::now();
+			return RunOnGameThread([ctx = std::move(ctx), &handler, logIt, what, sent]() mutable {
+				const auto start = std::chrono::steady_clock::now();
+				const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(start - sent).count();
+				if (logIt) {
+					spdlog::info("run: {}{}", what, waited > 1000 ? std::format(" (queued {} ms)", waited) : "");
+				}
+				Response r{ 200, json{} };
+				try {
+					r.body = handler(ctx);
+				} catch (const ApiError& e) {
+					if (logIt) {
+						spdlog::info("done: {} -> {} {}", what, e.status, e.what());
+					}
+					throw;
+				}
+				if (logIt) {
+					const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+					spdlog::info("done: {} -> 200 in {} ms", what, took);
+				}
+				return r;
+			}, what);
 		}
 
 		if (pathMatched) {

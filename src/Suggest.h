@@ -23,6 +23,9 @@ namespace suggest
 	// have meant. Each entry is forms::Describe() plus "score" (0-1) and "reason".
 	json Forms(const json& a_query, Want a_want, std::size_t a_limit = 5);
 
+	// Forms of one type whose name or editor ID resembles a_name.
+	json FormsOfType(std::string_view a_name, RE::FormType a_type, std::size_t a_limit = 5);
+
 	// Loaded actors (the player included) a failed reference may have meant.
 	json Refs(const json& a_query, std::size_t a_limit = 5);
 

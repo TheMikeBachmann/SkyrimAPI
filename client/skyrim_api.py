@@ -149,6 +149,12 @@ class Skyrim:
     def set_weather(self, weather: str, immediate: bool = True):
         return self.request("PUT", "/world/weather", {"weather": weather, "immediate": immediate})
 
+    def notify(self, text: str, box: bool = False, sound: str | None = None):
+        body: dict[str, Any] = {"text": text, "box": box}
+        if sound:
+            body["sound"] = sound
+        return self.request("POST", "/notify", body)
+
     def console(self, command: str, target: str | None = None):
         body = {"command": command}
         if target:

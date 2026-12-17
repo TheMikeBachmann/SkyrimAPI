@@ -26,7 +26,7 @@ The server runs on its own threads. Each request is queued onto the game's main 
 2. Install **Address Library for SKSE Plugins**, All-in-One v13 or newer.
 3. Copy `Data/SKSE/Plugins/SkyrimAPI.dll` and `SkyrimAPI.json` into the game's `Data/SKSE/Plugins/`.
 4. Start the game. The API listens on port 8790.
-5. Logs go to `Documents/My Games/Skyrim Special Edition/SKSE/SkyrimAPI.log`. On the Deck that folder is inside the Proton prefix: `steamapps/compatdata/489830/pfx/drive_c/users/steamuser/Documents/...`.
+5. Logs go to `Documents/My Games/Skyrim Special Edition/SKSE/SkyrimAPI.log`. Every change request is logged as `run:` just before it runs on the game thread and `done:` after it, and the log is flushed each line: if the game crashes, a `run:` line with no `done:` at the end of the log names the request that crashed it. On the Deck that folder is inside the Proton prefix: `steamapps/compatdata/489830/pfx/drive_c/users/steamuser/Documents/...`.
 
 ### Config: `Data/SKSE/Plugins/SkyrimAPI.json`
 
@@ -35,7 +35,7 @@ The server runs on its own threads. Each request is queued onto the game's main 
 | `bindAddress` | `0.0.0.0` | Use `127.0.0.1` to allow local connections only. |
 | `port` | `8790` | |
 | `allowConsole` | `true` | Turns `/console` on or off. |
-| `taskTimeoutMs` | `10000` | How long a request waits for the game. |
+| `taskTimeoutMs` | `10000` | How long a request waits for the game. A request still waiting after that is dropped, not run late. |
 
 **Security:** the API has no authentication. Anyone who can reach the port can control your game, including running any console command. Keep the port on a network you trust, set `bindAddress` to `127.0.0.1` if only this machine needs it, set `allowConsole` to `false` if you don't need the console, and never forward the port to the internet.
 
@@ -77,7 +77,7 @@ Base URL: `http://<host>:8790/api/v1`. No authentication is required. Request an
 | 404 | Not found. |
 | 409 | No save is loaded. |
 | 503 | Game data is still loading. |
-| 504 | The game didn't respond in time. |
+| 504 | The game didn't respond in time (paused, tabbed out or loading). With `code: "not_run"` the request was dropped and did nothing, so it is safe to retry. |
 
 When a form, reference, actor value, setting or form type doesn't match, the error also carries a `code` and fuzzy `suggestions`, best first. For example, `POST /api/v1/actors/player/inventory {"item": "IronSwrd"}` returns:
 
@@ -111,16 +111,19 @@ Wherever a form or reference is expected, any of these work:
 | Method | Path | Body / query | Notes |
 |---|---|---|---|
 | GET | `/status` | | Versions, whether data is loaded, whether a save is loaded. |
+| POST | `/notify` | `{text, sound, box}` | Shows `text` (up to 200 characters) in the top-left corner, like "Quest added". `box: true` shows a message box instead, which pauses the game until it is closed. `sound` is an optional sound descriptor editor ID. |
 | GET | `/forms` | `?name=&type=&limit=` | Search by name or editor ID. `type` is a record signature: `WEAP`, `ARMO`, `NPC_`, `PERK`, `SPEL`, `ALCH`, `WTHR`… |
 | GET | `/forms/{id}` | | |
-| GET | `/player` | | Position, cell, location, stats. |
+| GET | `/player` | | Position, cell, worldspace (outdoors), location, stats. |
+| GET | `/map/marker` | | The player's custom map marker: `placed`, `position`, `worldspace`. |
+| PUT | `/map/marker` | `{position:[x,y,z]}` | **Experimental.** Moves the custom map marker (map and compass waypoint) there. `409 no_marker` until the player has placed a marker once in this save. |
 | GET | `/actors` | `?radius=4096` | Loaded actors near the player. |
 | GET | `/actors/{ref}` | | |
-| DELETE | `/actors/{ref}` | | Disable and delete a reference. |
+| DELETE | `/actors/{ref}` | | Disable and delete a reference. Refuses (`409`, code `actor_dying`) an actor that is dying, in a kill move, or died less than 10 s ago: deleting it mid death animation crashes the game. |
 | POST | `/actors/{ref}/kill` | | |
 | POST | `/actors/{ref}/resurrect` | `{resetInventory}` | |
 | POST | `/actors/{ref}/combat` | `{target}` | `target` defaults to the player. |
-| POST | `/actors/{ref}/moveto` | `{position:[x,y,z]}` or `{target}` | |
+| POST | `/actors/{ref}/moveto` | `{position:[x,y,z]}` or `{target}` | `position` is in the actor's current worldspace or cell; it works for the player too. |
 | GET | `/actors/{ref}/av/{name}` | | Actor value by name, e.g. `Health`, `OneHanded`, `SpeedMult`, `CarryWeight`. |
 | POST | `/actors/{ref}/av` | `{name, value, op}` | `op`: `set`, `setBase`, `mod`, `restore` or `damage`. |
 | GET | `/actors/{ref}/perks` | `?all=true&skill=` | Perks the actor has. `all=true` lists every skill-tree perk with `has`, `rank`/`ranks`, `requirementsMet` and `description`. Each perk has `skill` and `internal` (unnamed bookkeeping perks outside the trees). |
@@ -134,7 +137,7 @@ Wherever a form or reference is expected, any of these work:
 | POST | `/actors/{ref}/equip` | `{item, hand, addIfMissing, force, properties}` | Weapons, armor, spells, or an `LVLI` rolled once. `hand` is `left` or `right`. With `properties`, a new copy is made and equipped. |
 | GET | `/catalog` | `?category=&name=` | Every normal player item, grouped like the game's menus: `formId`, `name`, `category`, `group`, `value`, `weight`, `damage` or `armor`, `enchantment` (if built in), and `canTemper`/`canEnchant`/`canPoison`/`enchantKind`. Items marked `questRisk` (keys, notes, worthless misc items) may be tracked by quests. |
 | GET | `/enchanting` | | The only choices item properties accept: `weapon` and `armor` each with `effects` (`formId`, `name`, `description`, `maxMagnitude`/`maxDuration` the game itself uses, and the allowed `magnitudeCap`/`durationCap`) and ready-made `enchantments`, plus `poisons`, `temper` tiers and `charge` limits. |
-| POST | `/actors/{ref}/unequip` | `{item}` | |
+| POST | `/actors/{ref}/unequip` | `{item}` | `item` can be a spell: it is taken out of the hands (and any cast stopped). |
 | POST | `/actors/{ref}/unequip-all` | | |
 | POST | `/spawn` | `{form, count, distance, combat, persist, at, properties}` | NPCs, leveled lists (`LVLN`, `LVLI`), creatures or items, placed in front of the player or `at` a reference. |
 | GET/PUT | `/world/time` | `{hour}` | |
@@ -144,7 +147,7 @@ Wherever a form or reference is expected, any of these work:
 | GET/PUT | `/settings/{name}` | `{value, persist}` | INI names include the section, e.g. `fDefaultWorldFOV:Display`. `persist` writes the INI file. |
 | GET/PUT | `/camera/fov` | `{world, firstPerson, persist}` | |
 | POST | `/camera/view` | `{mode: "first"\|"third"}` | |
-| WS | `/events` | | Events: `death`, `hit`, `equip`, `unequip`, `inventory`, `menu`, `dataLoaded`, `gameLoaded`. Sending `ping` returns `pong`. |
+| WS | `/events` | | Events: `death`, `hit`, `equip`, `unequip`, `inventory`, `menu`, `stat` (tracked misc stat changed), `location` (player changed location), `furniture` (player sat down or got up), `quest` (stage set), `dataLoaded`, `gameLoaded`. Sending `ping` returns `pong`. |
 
 ### Item properties
 
