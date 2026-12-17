@@ -127,12 +127,16 @@ Other errors have no `code`:
 - `GET /forms?name=<text>&type=<TYPE>&limit=<n>` → `{"results": [form...], "count": n}`. At least one of `name` or `type` is required. `name` is a case-insensitive substring match against display names and editor IDs. `limit` defaults to 50 (max 1000). Always pass `type` when you know it: it is much faster and avoids unrelated matches. If nothing matches, the response also has `suggestions` with fuzzy matches.
 - `GET /forms/{id}` → one form description. `{id}` takes any form format.
 
+### Messages (world)
+
+- `POST /notify` body `{"text": "<message>", "box": false, "sound": "<sound descriptor editor ID>"}` → shows the message in the corner of the player's screen (at most 200 characters). With `"box": true` it opens a message box instead, which pauses the game until the player closes it: use that only for important announcements.
+
 ### Player and actors (world)
 
 - `GET /player` → the player's reference description, plus `location`.
 - `GET /actors?radius=<units>` → `{"actors": [ref...], "radius": r}`: loaded actors within `radius` game units of the player (default 4096, about 60 m). Includes the player.
 - `GET /actors/{ref}` → reference description.
-- `DELETE /actors/{ref}` → disables and deletes the reference. Refuses the player. Permanent; confirm with the user before deleting anything they did not spawn themselves.
+- `DELETE /actors/{ref}` → disables and deletes the reference. Refuses the player. Refuses with `409` (`code: "actor_dying"`) an actor that died in the last 10 seconds or is still dying, because deleting one mid death animation crashes the game: wait and retry. Permanent; confirm with the user before deleting anything they did not spawn themselves.
 - `POST /actors/{ref}/kill` → kills the actor.
 - `POST /actors/{ref}/resurrect` body `{"resetInventory": false}` → brings a dead actor back.
 - `POST /actors/{ref}/combat` body `{"target": "<ref>"}` → makes the actor attack `target` (default: the player).

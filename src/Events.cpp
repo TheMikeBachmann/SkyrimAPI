@@ -2,6 +2,7 @@
 // server::Broadcast is thread safe and only serializes + queues.
 #include "Api.h"
 #include "Forms.h"
+#include "Game.h"
 
 namespace
 {
@@ -42,6 +43,9 @@ namespace
 		Ctrl ProcessEvent(const RE::TESDeathEvent* e, RE::BSTEventSource<RE::TESDeathEvent>*) override
 		{
 			if (e && e->dead) {
+				if (auto dying = e->actorDying.get()) {
+					game::NoteDeath(dying->GetFormID());
+				}
 				Send("death", { { "actor", Id(e->actorDying.get()) }, { "name", Name(e->actorDying.get()) }, { "killer", Id(e->actorKiller.get()) } });
 			}
 			return Ctrl::kContinue;

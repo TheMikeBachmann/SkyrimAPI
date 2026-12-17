@@ -26,7 +26,7 @@ The server runs on its own threads. Each request is queued onto the game's main 
 2. Install **Address Library for SKSE Plugins**, All-in-One v13 or newer.
 3. Copy `Data/SKSE/Plugins/SkyrimAPI.dll` and `SkyrimAPI.json` into the game's `Data/SKSE/Plugins/`.
 4. Start the game. The API listens on port 8790.
-5. Logs go to `Documents/My Games/Skyrim Special Edition/SKSE/SkyrimAPI.log`. On the Deck that folder is inside the Proton prefix: `steamapps/compatdata/489830/pfx/drive_c/users/steamuser/Documents/...`.
+5. Logs go to `Documents/My Games/Skyrim Special Edition/SKSE/SkyrimAPI.log`. Every change request is logged as `run:` just before it runs on the game thread and `done:` after it, and the log is flushed each line: if the game crashes, a `run:` line with no `done:` at the end of the log names the request that crashed it. On the Deck that folder is inside the Proton prefix: `steamapps/compatdata/489830/pfx/drive_c/users/steamuser/Documents/...`.
 
 ### Config: `Data/SKSE/Plugins/SkyrimAPI.json`
 
@@ -111,12 +111,13 @@ Wherever a form or reference is expected, any of these work:
 | Method | Path | Body / query | Notes |
 |---|---|---|---|
 | GET | `/status` | | Versions, whether data is loaded, whether a save is loaded. |
+| POST | `/notify` | `{text, sound, box}` | Shows `text` (up to 200 characters) in the top-left corner, like "Quest added". `box: true` shows a message box instead, which pauses the game until it is closed. `sound` is an optional sound descriptor editor ID. |
 | GET | `/forms` | `?name=&type=&limit=` | Search by name or editor ID. `type` is a record signature: `WEAP`, `ARMO`, `NPC_`, `PERK`, `SPEL`, `ALCH`, `WTHR`… |
 | GET | `/forms/{id}` | | |
 | GET | `/player` | | Position, cell, location, stats. |
 | GET | `/actors` | `?radius=4096` | Loaded actors near the player. |
 | GET | `/actors/{ref}` | | |
-| DELETE | `/actors/{ref}` | | Disable and delete a reference. |
+| DELETE | `/actors/{ref}` | | Disable and delete a reference. Refuses (`409`, code `actor_dying`) an actor that is dying, in a kill move, or died less than 10 s ago: deleting it mid death animation crashes the game. |
 | POST | `/actors/{ref}/kill` | | |
 | POST | `/actors/{ref}/resurrect` | `{resetInventory}` | |
 | POST | `/actors/{ref}/combat` | `{target}` | `target` defaults to the player. |

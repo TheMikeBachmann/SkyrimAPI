@@ -22,6 +22,12 @@ namespace
 
 	using api::ApiError;
 
+	// How long a dead actor must lie still before it may be deleted.
+	constexpr float kSettleAfterDeath = 10.0f;
+
+	// Longest on-screen message accepted by /notify; the HUD cuts off longer ones.
+	constexpr std::size_t kMaxNotifyLength = 200;
+
 	struct Ctx
 	{
 		json params = json::object();  // from the path, e.g. {ref}
@@ -440,6 +446,33 @@ namespace
 			};
 		});
 
+		// -- messages --------------------------------------------------------
+		add("POST", "/api/v1/notify", true, [](Ctx& c) -> json {
+			const auto& t = c.require("text");
+			if (!t.is_string()) {
+				throw ApiError(400, "'text' must be a string");
+			}
+			auto text = t.get<std::string>();
+			if (text.empty()) {
+				throw ApiError(400, "'text' is empty");
+			}
+			if (text.size() > kMaxNotifyLength) {
+				throw ApiError(400, std::format("'text' is {} characters; at most {} fit on screen", text.size(), kMaxNotifyLength));
+			}
+			const auto sound = c.get<std::string>("sound", "");
+			if (c.get<bool>("box", false)) {
+				// A message box pauses the game until the player closes it.
+				RE::DebugMessageBox(text.c_str());
+				if (!sound.empty()) {
+					RE::PlaySound(sound.c_str());
+				}
+				return { { "shown", "box" }, { "text", text } };
+			}
+			// Don't drop a message just because another one is still on screen.
+			RE::SendHUDMessage::ShowHUDMessage(text.c_str(), sound.empty() ? nullptr : sound.c_str(), false);
+			return { { "shown", "notification" }, { "text", text } };
+		});
+
 		// -- forms ---------------------------------------------------------
 		add("GET", "/api/v1/forms/{id}", false, [](Ctx& c) -> json {
 			const auto& id = c.require("id");
@@ -545,6 +578,22 @@ namespace
 			auto ref = RequireRef(c);
 			if (ref->IsPlayerRef()) {
 				throw ApiError(400, "refusing to delete the player");
+			}
+			// Crash guard: deleting an actor mid death animation / ragdoll / kill
+			// move crashes the game (seen: a Draugr deleted ~1.5 s after dying).
+			if (auto actor = ref->As<RE::Actor>()) {
+				const auto state = actor->AsActorState();
+				const bool dying = state && state->GetLifeState() == RE::ACTOR_LIFE_STATE::kDying;
+				const auto since = game::SecondsSinceDeath(actor->GetFormID());
+				if (dying || actor->IsInKillMove() || (since && *since < kSettleAfterDeath)) {
+					const char*      n = actor->GetDisplayFullName();
+					const std::string name = n && *n ? n : forms::FormIDString(actor->GetFormID());
+					spdlog::warn("guard: refused to delete {}: still dying", name);
+					throw ApiError(409,
+						std::format("refusing to delete {} while it is still dying (that crashes the game); try again in {:.0f} s",
+							name, std::max(1.0f, kSettleAfterDeath - (since ? *since : 0.0f))),
+						"actor_dying", json::array());
+				}
 			}
 			ref->Disable();
 			ref->SetDelete(true);
@@ -1145,8 +1194,32 @@ namespace api
 			ctx.query = a_query;
 			ctx.body = a_body.is_object() ? a_body : json::object();
 			const auto& handler = route.handler;
-			return RunOnGameThread([ctx = std::move(ctx), &handler]() mutable {
-				return Response{ 200, handler(ctx) };
+			// Crash log: changes are logged (and flushed) on the game thread right
+			// before they run. A "run:" line with no "done:" after it at the end of
+			// SkyrimAPI.log names the request that crashed the game.
+			const bool logIt = a_method != "GET";
+			const auto what = std::format("{} {}", a_method, a_path);
+			const auto sent = std::chrono::steady_clock::now();
+			return RunOnGameThread([ctx = std::move(ctx), &handler, logIt, what, sent]() mutable {
+				const auto start = std::chrono::steady_clock::now();
+				const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(start - sent).count();
+				if (logIt) {
+					spdlog::info("run: {}{}", what, waited > 1000 ? std::format(" (queued {} ms)", waited) : "");
+				}
+				Response r{ 200, json{} };
+				try {
+					r.body = handler(ctx);
+				} catch (const ApiError& e) {
+					if (logIt) {
+						spdlog::info("done: {} -> {} {}", what, e.status, e.what());
+					}
+					throw;
+				}
+				if (logIt) {
+					const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+					spdlog::info("done: {} -> 200 in {} ms", what, took);
+				}
+				return r;
 			});
 		}
 
