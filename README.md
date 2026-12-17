@@ -121,7 +121,7 @@ Wherever a form or reference is expected, any of these work:
 | POST | `/actors/{ref}/kill` | | |
 | POST | `/actors/{ref}/resurrect` | `{resetInventory}` | |
 | POST | `/actors/{ref}/combat` | `{target}` | `target` defaults to the player. |
-| POST | `/actors/{ref}/moveto` | `{position:[x,y,z]}` or `{target}` | |
+| POST | `/actors/{ref}/moveto` | `{position:[x,y,z]}` or `{target}` | `position` is in the actor's current worldspace or cell; it works for the player too. |
 | GET | `/actors/{ref}/av/{name}` | | Actor value by name, e.g. `Health`, `OneHanded`, `SpeedMult`, `CarryWeight`. |
 | POST | `/actors/{ref}/av` | `{name, value, op}` | `op`: `set`, `setBase`, `mod`, `restore` or `damage`. |
 | GET | `/actors/{ref}/perks` | `?all=true&skill=` | Perks the actor has. `all=true` lists every skill-tree perk with `has`, `rank`/`ranks`, `requirementsMet` and `description`. Each perk has `skill` and `internal` (unnamed bookkeeping perks outside the trees). |

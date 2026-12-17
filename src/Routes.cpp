@@ -635,7 +635,14 @@ namespace
 				if (!pos->is_array() || pos->size() != 3) {
 					throw ApiError(400, "'position' must be [x, y, z]");
 				}
-				ref->SetPosition((*pos)[0].get<float>(), (*pos)[1].get<float>(), (*pos)[2].get<float>());
+				const RE::NiPoint3 to{ (*pos)[0].get<float>(), (*pos)[1].get<float>(), (*pos)[2].get<float>() };
+				if (auto actor = ref->As<RE::Actor>()) {
+					// Actors (the player included) need their character controller
+					// moved too, or they snap straight back to where they were.
+					actor->SetPosition(to, true);
+				} else {
+					ref->SetPosition(to);
+				}
 			} else {
 				ref->MoveTo(RequireRef(c, "target"));
 			}
