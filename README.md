@@ -135,7 +135,7 @@ Wherever a form or reference is expected, any of these work:
 | POST | `/actors/{ref}/equip` | `{item, hand, addIfMissing, force, properties}` | Weapons, armor, spells, or an `LVLI` rolled once. `hand` is `left` or `right`. With `properties`, a new copy is made and equipped. |
 | GET | `/catalog` | `?category=&name=` | Every normal player item, grouped like the game's menus: `formId`, `name`, `category`, `group`, `value`, `weight`, `damage` or `armor`, `enchantment` (if built in), and `canTemper`/`canEnchant`/`canPoison`/`enchantKind`. Items marked `questRisk` (keys, notes, worthless misc items) may be tracked by quests. |
 | GET | `/enchanting` | | The only choices item properties accept: `weapon` and `armor` each with `effects` (`formId`, `name`, `description`, `maxMagnitude`/`maxDuration` the game itself uses, and the allowed `magnitudeCap`/`durationCap`) and ready-made `enchantments`, plus `poisons`, `temper` tiers and `charge` limits. |
-| POST | `/actors/{ref}/unequip` | `{item}` | |
+| POST | `/actors/{ref}/unequip` | `{item}` | `item` can be a spell: it is taken out of the hands (and any cast stopped). |
 | POST | `/actors/{ref}/unequip-all` | | |
 | POST | `/spawn` | `{form, count, distance, combat, persist, at, properties}` | NPCs, leveled lists (`LVLN`, `LVLI`), creatures or items, placed in front of the player or `at` a reference. |
 | GET/PUT | `/world/time` | `{hour}` | |

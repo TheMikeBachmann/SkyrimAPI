@@ -171,7 +171,7 @@ Actor values are named stats: `Health`, `Magicka`, `Stamina`, `HealRate`, `Magic
 - `POST /actors/{ref}/inventory` body `{"item": "<form>", "count": 1, "properties": {...}}` → `{"item", "added"}`, plus `"items": [{"item", "properties"}]` listing each copy when `properties` or a leveled list is used (then `count` is at most 100). Gold is `0x0000000F`. `item` may be a leveled item list (`LVLI`): it is rolled once per `count` at the player's level, and `items` shows what came out. A roll can produce nothing (`added: 0` and a `note`).
 - `DELETE /actors/{ref}/inventory/{item}?count=<n>` → `{"item", "removed"}`. Omit `count` to remove all.
 - `POST /actors/{ref}/equip` body `{"item": "<form>", "hand": "left"|"right", "addIfMissing": true, "force": false, "properties": {...}}` → `{"equipped"}`. Works for weapons, armor and spells. With `addIfMissing` (default true) the item is added first if the actor lacks it. `hand` matters for one-handed weapons and spells. `force: true` stops NPCs from swapping it back out. With `properties`, a new copy carrying them is always added and equipped (response adds `properties`). An `LVLI` is rolled once and the result equipped (response adds `rolledFrom`).
-- `POST /actors/{ref}/unequip` body `{"item": "<form>"}` → `{"unequipped", "ok"}`.
+- `POST /actors/{ref}/unequip` body `{"item": "<form>"}` → `{"unequipped", "ok"}`. `item` may be a spell (SPEL): it is taken out of the actor's hands.
 - `POST /actors/{ref}/unequip-all` → `{"unequipped": [form...]}`.
 
 ### World (world)

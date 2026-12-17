@@ -908,7 +908,14 @@ namespace
 
 		add("POST", "/api/v1/actors/{ref}/unequip", true, [](Ctx& c) -> json {
 			auto actor = RequireActor(c);
-			auto item = RequireForm<RE::TESBoundObject>(c, "item", "an item", suggest::Want::Item);
+			// Spells aren't inventory items: take them out of the hands instead.
+			if (auto form = forms::Resolve(c.require("item")); form && form->Is(RE::FormType::Spell)) {
+				auto spell = form->As<RE::SpellItem>();
+				actor->InterruptCast(false);
+				actor->DeselectSpell(spell);
+				return { { "unequipped", forms::Describe(spell) }, { "ok", true } };
+			}
+			auto item = RequireForm<RE::TESBoundObject>(c, "item", "an item", suggest::Want::Equipable);
 			const bool ok = RE::ActorEquipManager::GetSingleton()->UnequipObject(actor, item, nullptr, 1, nullptr, false, false, true, true);
 			return { { "unequipped", forms::Describe(item) }, { "ok", ok } };
 		});
