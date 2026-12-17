@@ -1132,11 +1132,22 @@ namespace
 		return routes;
 	}
 
-	Response RunOnGameThread(std::function<Response()> a_fn)
+	Response RunOnGameThread(std::function<Response()> a_fn, std::string a_what)
 	{
 		auto promise = std::make_shared<std::promise<Response>>();
 		auto future = promise->get_future();
-		SKSE::GetTaskInterface()->AddTask([promise, fn = std::move(a_fn)]() {
+		// A task the caller stopped waiting for is dropped rather than run late:
+		// the caller was told it failed and may well retry, so running it too would
+		// apply it twice (e.g. gold given twice). The game thread starting it and
+		// the caller giving up race on `state`; exactly one of them wins.
+		enum : int { kWaiting, kStarted, kDropped };
+		auto state = std::make_shared<std::atomic_int>(kWaiting);
+		SKSE::GetTaskInterface()->AddTask([promise, state, what = std::move(a_what), fn = std::move(a_fn)]() {
+			int expected = kWaiting;
+			if (!state->compare_exchange_strong(expected, kStarted)) {
+				spdlog::warn("dropped: {} (timed out before the game could run it)", what);
+				return;
+			}
 			try {
 				promise->set_value(fn());
 			} catch (const ApiError& e) {
@@ -1150,8 +1161,14 @@ namespace
 
 		const auto timeout = std::chrono::milliseconds(server::GetConfig().taskTimeoutMs);
 		if (future.wait_for(timeout) != std::future_status::ready) {
-			// The task stays queued and will still run; the caller just stops waiting.
-			return { 504, { { "error", "game did not process the request in time (loading screen?)" } } };
+			int expected = kWaiting;
+			if (state->compare_exchange_strong(expected, kDropped)) {
+				return { 504, { { "error", "game did not process the request in time (paused or loading?); it was not run" }, { "code", "not_run" } } };
+			}
+			// It started just now: it will finish, so wait for its answer.
+			if (future.wait_for(timeout) != std::future_status::ready) {
+				return { 504, { { "error", "the game started the request but it has not finished" }, { "code", "still_running" } } };
+			}
 		}
 		return future.get();
 	}
@@ -1230,7 +1247,7 @@ namespace api
 					spdlog::info("done: {} -> 200 in {} ms", what, took);
 				}
 				return r;
-			});
+			}, what);
 		}
 
 		if (pathMatched) {

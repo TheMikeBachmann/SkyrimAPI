@@ -35,7 +35,7 @@ The server runs on its own threads. Each request is queued onto the game's main 
 | `bindAddress` | `0.0.0.0` | Use `127.0.0.1` to allow local connections only. |
 | `port` | `8790` | |
 | `allowConsole` | `true` | Turns `/console` on or off. |
-| `taskTimeoutMs` | `10000` | How long a request waits for the game. |
+| `taskTimeoutMs` | `10000` | How long a request waits for the game. A request still waiting after that is dropped, not run late. |
 
 **Security:** the API has no authentication. Anyone who can reach the port can control your game, including running any console command. Keep the port on a network you trust, set `bindAddress` to `127.0.0.1` if only this machine needs it, set `allowConsole` to `false` if you don't need the console, and never forward the port to the internet.
 
@@ -77,7 +77,7 @@ Base URL: `http://<host>:8790/api/v1`. No authentication is required. Request an
 | 404 | Not found. |
 | 409 | No save is loaded. |
 | 503 | Game data is still loading. |
-| 504 | The game didn't respond in time. |
+| 504 | The game didn't respond in time (paused, tabbed out or loading). With `code: "not_run"` the request was dropped and did nothing, so it is safe to retry. |
 
 When a form, reference, actor value, setting or form type doesn't match, the error also carries a `code` and fuzzy `suggestions`, best first. For example, `POST /api/v1/actors/player/inventory {"item": "IronSwrd"}` returns:
 
