@@ -92,7 +92,7 @@ namespace suggest
 		std::vector<FT> TypesFor(Want a_want)
 		{
 			static constexpr std::array items{ FT::Weapon, FT::Armor, FT::Ammo, FT::Misc, FT::AlchemyItem, FT::Ingredient,
-				FT::Book, FT::KeyMaster, FT::SoulGem, FT::Scroll, FT::Light };
+				FT::Book, FT::KeyMaster, FT::SoulGem, FT::Scroll, FT::Light, FT::LeveledItem };
 			std::vector<FT> out;
 			auto            addItems = [&] { out.insert(out.end(), items.begin(), items.end()); };
 			switch (a_want) {
@@ -116,8 +116,17 @@ namespace suggest
 			case Want::Weather:
 				out = { FT::Weather };
 				break;
+			case Want::Enchantment:
+				out = { FT::Enchantment };
+				break;
+			case Want::MagicEffect:
+				out = { FT::MagicEffect };
+				break;
+			case Want::Poison:
+				out = { FT::AlchemyItem };
+				break;
 			case Want::Any:
-				out = { FT::NPC, FT::LeveledNPC, FT::Perk, FT::Spell, FT::Shout, FT::Weather, FT::Race, FT::Enchantment };
+				out = { FT::NPC, FT::LeveledNPC, FT::Perk, FT::Spell, FT::Shout, FT::Weather, FT::Race, FT::Enchantment, FT::MagicEffect };
 				addItems();
 				break;
 			}

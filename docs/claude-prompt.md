@@ -53,7 +53,7 @@ Forms are described everywhere in this shape:
 {"formId": "0x00012EB7", "type": "WEAP", "name": "Iron Sword", "editorId": "IronSword", "plugin": "Skyrim.esm"}
 ```
 
-`editorId` and `name` are present only when the game has them. `type` is the record signature: `WEAP` weapon, `ARMO` armor/clothing/jewelry, `AMMO`, `MISC`, `ALCH` potion/food, `INGR` ingredient, `BOOK` (also spell tomes and notes), `KEYM` key, `SLGM` soul gem, `SCRL` scroll, `LIGH` torch, `PERK`, `SPEL` spell/ability/power, `SHOU` shout, `NPC_` actor template, `LVLN` leveled NPC list, `WTHR` weather, `RACE`, `ENCH` enchantment.
+`editorId` and `name` are present only when the game has them. `type` is the record signature: `WEAP` weapon, `ARMO` armor/clothing/jewelry, `AMMO`, `MISC`, `ALCH` potion/food/poison, `INGR` ingredient, `BOOK` (also spell tomes and notes), `KEYM` key, `SLGM` soul gem, `SCRL` scroll, `LIGH` torch, `PERK`, `SPEL` spell/ability/power, `SHOU` shout, `NPC_` actor template, `LVLN` leveled NPC list, `LVLI` leveled item list, `WTHR` weather, `RACE`, `ENCH` enchantment, `MGEF` magic effect.
 
 ### References
 
@@ -92,6 +92,10 @@ Errors return a non-2xx status and at least `{"error": "<message>"}`. When the p
 | `unknown_actor_value` | 404 | Not an actor value name. | `name`. |
 | `unknown_setting` | 404 | No game or INI setting with that name. | `name`, `collection`. |
 | `unknown_form_type` | 400 | Bad `type` filter in a form search. | `type`. |
+| `unsafe_item` | 400 | The item is not a normal player item (unnamed, non-playable, no model, bound weapon or creature skin). Nothing was added. | Normal items with similar names. |
+| `unsafe_effect` / `unsafe_enchantment` / `unsafe_poison` | 400 | Not one of the choices `GET /enchanting` lists. | Close matches from those lists. |
+| `invalid_properties` | 400 | Item `properties` that don't fit the chosen item; the body also has a `problems` list of reasons. | Same-named enchantments or magic effects that do fit the item. |
+| `invalid_temper` | 400 | `temper` is not a tier name or number. | `name`, `value` of each tier. |
 
 Every suggestion also has `score` (0–1, higher is closer) and, for forms and references, a `reason`: `similar name`, `similar editorId`, `one hex digit different`, `two hex digits swapped`, `same local ID in <plugin>`, or `loaded actor whose base is this NPC_ form`. The `suggestions` array is present but can be empty.
 
@@ -148,7 +152,7 @@ Actor values are named stats: `Health`, `Magicka`, `Stamina`, `HealRate`, `Magic
 
 ### Perks and spells (world)
 
-- `GET /actors/{ref}/perks` → `{"perks": [form...]}`.
+- `GET /actors/{ref}/perks` → `{"perks": [form + {"skill", "rank", "ranks", "internal", "has"}]}`: the perks the actor has. `skill` is the skill tree ("One-Handed", or null outside the trees); `internal: true` marks the game's unnamed bookkeeping perks (racial bonuses and the like), which you should not show the user or remove. Add `?all=true` to list every skill-tree perk in tree order, with `has`, `requirementsMet` (skill level and other conditions) and `description`; add `&skill=<name>` to limit it to one tree. This is the best way to find perks by skill.
 - `POST /actors/{ref}/perks` body `{"perk": "<form>", "rank": 0}` → `{"perk", "hasPerk"}`. In Skyrim, each rank of a multi-rank perk (such as Armsman) is usually its own perk form with the same name; a name search returns all of them, and they should be added in order.
 - `DELETE /actors/{ref}/perks/{perk}` → `{"perk", "hasPerk"}`.
 - `POST /actors/{ref}/spells` body `{"spell": "<form>"}` → `{"spell", "hasSpell"}`. Also adds abilities and powers.
@@ -158,20 +162,53 @@ Actor values are named stats: `Health`, `Magicka`, `Stamina`, `HealRate`, `Magic
 
 `{ref}` can also be a container reference for the inventory endpoints.
 
-- `GET /actors/{ref}/inventory` → `{"items": [form + {"count", "worn"}]}`.
-- `POST /actors/{ref}/inventory` body `{"item": "<form>", "count": 1}` → `{"item", "added"}`. Gold is `0x0000000F`.
+- `GET /actors/{ref}/inventory` → `{"items": [form + {"count", "worn", "instances"}]}`. `instances` appears for items with copies that carry properties (see Item properties): each has `name`, `temper`, `enchantment`, `maxCharge`, `charge`, `poison`, `count`, `worn` as applicable.
+- `GET /catalog?category=<category>&name=<text>` → `{"items": [...], "count"}`: every normal player item, one entry per distinct item, grouped like the game's menus. Each has `formId`, `name`, `category` (Weapons, Ammo, Heavy armor, Light armor, Clothing, Jewelry, Potions, Poisons, Food, Ingredients, Scrolls, Books, Soul gems, Misc, Keys), `group` (e.g. Swords, Body, Restore Health), `value`, `weight`, `damage` or `armor`, `enchantment` when it has one built in, `canTemper`, `canEnchant`, `canPoison`, `enchantKind` (`weapon`/`armor`), and `questRisk: true` for keys, notes and worthless misc items that quests may track. **Use this to find items**: it is faster and only lists items that are safe to give. Both filters are optional and case-insensitive; `name` matches a substring.
+- `POST /actors/{ref}/inventory` body `{"item": "<form>", "count": 1, "properties": {...}}` → `{"item", "added"}`, plus `"items": [{"item", "properties"}]` listing each copy when `properties` or a leveled list is used (then `count` is at most 100). Gold is `0x0000000F`. `item` may be a leveled item list (`LVLI`): it is rolled once per `count` at the player's level, and `items` shows what came out. A roll can produce nothing (`added: 0` and a `note`).
 - `DELETE /actors/{ref}/inventory/{item}?count=<n>` → `{"item", "removed"}`. Omit `count` to remove all.
-- `POST /actors/{ref}/equip` body `{"item": "<form>", "hand": "left"|"right", "addIfMissing": true, "force": false}` → `{"equipped"}`. Works for weapons, armor and spells. With `addIfMissing` (default true) the item is added first if the actor lacks it. `hand` matters for one-handed weapons and spells. `force: true` stops NPCs from swapping it back out.
+- `POST /actors/{ref}/equip` body `{"item": "<form>", "hand": "left"|"right", "addIfMissing": true, "force": false, "properties": {...}}` → `{"equipped"}`. Works for weapons, armor and spells. With `addIfMissing` (default true) the item is added first if the actor lacks it. `hand` matters for one-handed weapons and spells. `force: true` stops NPCs from swapping it back out. With `properties`, a new copy carrying them is always added and equipped (response adds `properties`). An `LVLI` is rolled once and the result equipped (response adds `rolledFrom`).
 - `POST /actors/{ref}/unequip` body `{"item": "<form>"}` → `{"unequipped", "ok"}`.
 - `POST /actors/{ref}/unequip-all` → `{"unequipped": [form...]}`.
 
 ### World (world)
 
-- `POST /spawn` body `{"form": "<form>", "count": 1, "at": "player", "distance": 200, "combat": false, "persist": false}` → `{"spawned": [ref...]}`. `form` is an `NPC_`, a leveled list (`LVLN`, which picks a level-appropriate variant), or an item to drop on the ground. `count` is 1–50. `distance` is how far in front of `at` to place them (game units; 0 places them at the anchor). `combat: true` makes spawned actors attack the player at once. Use `persist: true` only if the spawned thing must survive leaving the area. Prefer `LVLN` forms for enemies so they scale with the player.
+- `POST /spawn` body `{"form": "<form>", "count": 1, "at": "player", "distance": 200, "combat": false, "persist": false}` → `{"spawned": [ref...]}`. `form` is an `NPC_`, a leveled list (`LVLN`, which picks a level-appropriate variant), or an item to drop on the ground (an `LVLI` is rolled per `count`). `properties` (items only) applies to each dropped item. `count` is 1–50. `distance` is how far in front of `at` to place them (game units; 0 places them at the anchor). `combat: true` makes spawned actors attack the player at once. Use `persist: true` only if the spawned thing must survive leaving the area. Prefer `LVLN` forms for enemies so they scale with the player.
 - `GET /world/time` → `{"hour", "daysPassed"}`.
 - `PUT /world/time` body `{"hour": 13.5}` → hour in [0, 24).
 - `GET /world/weather` → `{"current": form}`.
 - `PUT /world/weather` body `{"weather": "<WTHR form>", "immediate": true}`. Weather forms have no display name, and the base game does not keep their editor IDs, so a name search cannot find them. Use a weather form ID the user gives you (or one from `GET /world/weather`); if the user names a weather without an ID, say that you need its form ID.
+
+### Item properties
+
+`POST /actors/{ref}/inventory`, `POST /actors/{ref}/equip` and `POST /spawn` take an optional `properties` object that gives each copy of an item its own data, the way the game's enchanting table, grindstone and renaming do. Base stats such as damage or armor rating cannot be changed per copy.
+
+```json
+"properties": {
+  "name": "Ember",
+  "temper": "legendary",
+  "enchantment": {"effects": [{"effect": "<effect formId from GET /enchanting>", "magnitude": 20}]},
+  "charge": 3000,
+  "poison": {"poison": "<ALCH formId>", "count": 5}
+}
+```
+
+| Property | Applies to | Value |
+|---|---|---|
+| `name` | any item | Custom display name, 1–100 characters. |
+| `temper` | weapons (not staves), heavy and light armor | Tier `fine` (1.1), `superior` (1.2), `exquisite` (1.3), `flawless` (1.4), `epic` (1.5), `legendary` (1.6), or a number from 1.0 (none) to 5.0. Higher values raise damage or armor further. |
+| `enchantment` | weapons (not staves) and armor that have no built-in enchantment (`canEnchant` in the catalog) | Either a ready-made enchantment from `GET /enchanting`, or `{"effects": [...]}` with 1–4 different effects from `GET /enchanting` (all `weapon` or all `armor`, matching the item's `enchantKind`). `magnitude` is the strength and `duration` is in seconds; leave either out to get the strongest value the game itself uses. |
+| `charge` | weapons getting a new enchantment | Charge capacity, 100–10000; default 3000 (a grand soul gem). |
+| `poison` | weapons (not staves) | A poison from `GET /enchanting`, or `{"poison": <id>, "count": <hits>}` (1–100, default 1). |
+
+`GET /enchanting` lists the **only** choices the server accepts, so always pick from it rather than searching forms: `{"weapon": {"effects": [...], "enchantments": [...]}, "armor": {...}, "poisons": [...], "temper": [...], "charge": {"default", "min", "max"}, "maxEffects"}`. Each effect has `formId`, `name`, `description` (with `<mag>` and `<dur>` placeholders), `hasMagnitude`, `hasDuration`, and when they apply `maxMagnitude`/`maxDuration` (the strongest the game itself uses) and `magnitudeCap`/`durationCap` (the most the server allows: 5× and 3× those). Effects under `weapon` only work on weapons and those under `armor` only on armor. Stay near `maxMagnitude` unless the user asks for something stronger, and tell them when a value is far above what the game normally uses.
+
+Rules:
+
+- Out-of-range numbers are clamped, not refused; each copy's `properties` then has an `adjusted` list saying what changed. Tell the user.
+- An item that already has a built-in enchantment (e.g. "Iron Sword of Embers") cannot get another; use its plain version (the catalog's `canEnchant` is false for it).
+- If the chosen item cannot take a property, the request fails with `invalid_properties` and adds nothing. For items rolled from a leveled list, unsuitable properties are skipped and listed under `ignored` in that copy's `properties`.
+
+Skyrim has no random per-item stats. "Random" loot comes from leveled item lists (`LVLI`), which pick level-appropriate items, including pre-enchanted ones. To give a random item, pass an `LVLI` as the `item`. Leveled lists have no names and their editor IDs are usually unavailable, so you can only use one whose form ID the user gives you or that you found with `GET /forms?type=LVLI`.
 
 ### Camera (world)
 
@@ -237,6 +274,15 @@ Spawn three hostile wolves:
 ```
 GET  /forms?name=wolf&type=NPC_                → pick the plain "Wolf"
 POST /spawn {"form": "<that formId>", "count": 3, "combat": true}
+```
+
+Give the player a legendary, renamed steel sword with a custom fire enchantment:
+
+```
+GET  /catalog?category=weapons&name=steel sword  → pick "Steel Sword" (canEnchant: true)
+GET  /enchanting                                  → weapon.effects has "Fire Damage" with its formId
+POST /actors/player/inventory {"item": "<sword formId>", "properties": {"name": "Ember", "temper": "legendary",
+      "enchantment": {"effects": [{"effect": "<Fire Damage formId>", "magnitude": 30}]}}}
 ```
 
 Raise One-Handed to 100:

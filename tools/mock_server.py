@@ -34,6 +34,26 @@ FORMS = {
 for fid, f in FORMS.items():
     f.update(formId=fid, plugin="Skyrim.esm")
 
+
+def _cat(fid, category, group, value, weight, **extra):
+    gear = category in ("Weapons", "Heavy armor", "Light armor")
+    e = {"formId": fid, "name": FORMS[fid]["name"], "category": category, "group": group, "value": value, "weight": weight,
+         "canTemper": gear, "canEnchant": category != "Potions" and category != "Misc", "canPoison": category == "Weapons"}
+    if e["canEnchant"]:
+        e["enchantKind"] = "weapon" if category == "Weapons" else "armor"
+    e.update(extra)
+    return e
+
+
+CATALOG = [
+    _cat("0x0001397E", "Weapons", "Daggers", 10, 2.0, damage=4),
+    _cat("0x00012EB7", "Weapons", "Swords", 25, 9.0, damage=7),
+    _cat("0x00012E46", "Heavy armor", "Body", 125, 30.0, armor=25),
+    _cat("0x00012E49", "Heavy armor", "Head", 60, 5.0, armor=15),
+    _cat("0x0003EADE", "Potions", "Restore Health", 17, 0.5),
+    _cat("0x0000000F", "Misc", "Gold", 1, 0.0),
+]
+
 state = {
     "inventory": {"0x00012EB7": [1, True], "0x0000000F": [250, False], "0x0003EADE": [3, False]},
     "perks": {"0x000BABE4"},
@@ -64,6 +84,38 @@ def resolve(text):
         if f["editorId"].lower() == text.lower():
             return fid
     return None
+
+
+TEMPER = {"fine": 1.1, "superior": 1.2, "exquisite": 1.3, "flawless": 1.4, "epic": 1.5, "legendary": 1.6}
+
+
+def check_properties(props, f):
+    """Rough version of the plugin's checks: which properties don't fit item f."""
+    if not props:
+        return {}
+    problems = []
+    if not isinstance(props, dict):
+        raise Error(400, "'properties' must be an object")
+    for key in props:
+        if key not in ("name", "temper", "enchantment", "charge", "poison"):
+            raise Error(400, f"unknown property '{key}' (supported: name, temper, enchantment, charge, poison)")
+    gear = f["type"] in ("WEAP", "ARMO")
+    if "temper" in props and not gear:
+        problems.append(f"temper: only weapons and armor can be tempered, not {f['type']}")
+    if "enchantment" in props and not gear:
+        problems.append(f"enchantment: only weapons and armor can be enchanted, not {f['type']}")
+    if "charge" in props and f["type"] != "WEAP":
+        problems.append("charge: only weapons have enchantment charge")
+    if "poison" in props and f["type"] != "WEAP":
+        problems.append("poison: only weapons can be poisoned")
+    if problems:
+        e = Error(400, "properties don't fit this item: " + "; ".join(problems))
+        e.extra = {"code": "invalid_properties", "problems": problems}
+        raise e
+    applied = dict(props)
+    if isinstance(props.get("temper"), str):
+        applied["temper"] = TEMPER.get(props["temper"].lower(), 1.0)
+    return applied
 
 
 def player():
@@ -121,6 +173,28 @@ def route(method, path, q, body):
         name, typ = (get("name") or "").lower(), get("type")
         res = [f for f in FORMS.values() if (not typ or f["type"] == typ) and (not name or name in f["name"].lower() or name in f["editorId"].lower())]
         return {"results": res, "count": len(res)}
+    if p == ["enchanting"]:
+        def eff(fid, name, kind, mag, dur, desc):
+            e = {"formId": fid, "name": name, "kind": kind, "hasMagnitude": mag > 0, "hasDuration": dur > 0, "description": desc}
+            if mag > 0:
+                e.update(maxMagnitude=mag, magnitudeCap=max(10, mag * 5))
+            if dur > 0:
+                e.update(maxDuration=dur, durationCap=max(10, dur * 3))
+            return e
+        return {
+            "weapon": {"effects": [eff("0x0004605A", "Fire Damage", "weapon", 30.0, 0, "Burns the target for <mag> points. Targets on fire take extra damage."),
+                                   eff("0x0004605C", "Frost Damage", "weapon", 30.0, 0, "Target takes <mag> frost damage to Health and Stamina."),
+                                   eff("0x000ACBB5", "Paralyze", "weapon", 0.0, 2, "Chance to paralyze the target for <dur> seconds.")],
+                       "enchantments": [{"formId": "0x00049BB7", "type": "ENCH", "name": "Fire Damage", "plugin": "Skyrim.esm"}]},
+            "armor": {"effects": [eff("0x0007A0F3", "Fortify Health", "armor", 50.0, 0, "Health is increased by <mag> points."),
+                                  eff("0x0007A0F4", "Fortify Magicka", "armor", 50.0, 0, "Magicka is increased by <mag> points.")],
+                      "enchantments": [{"formId": "0x0007A0FC", "type": "ENCH", "name": "Fortify Health", "plugin": "Skyrim.esm"}]},
+            "poisons": [{"formId": "0x0003A5A4", "type": "ALCH", "name": "Weak Poison", "plugin": "Skyrim.esm"}],
+            "temper": [{"name": n, "value": v} for n, v in [("none", 1.0)] + list(TEMPER.items())],
+            "maxEffects": 4, "charge": {"default": 3000, "min": 100, "max": 10000}, "maxPoisonHits": 100,
+        }
+    if p == ["catalog"]:
+        return {"items": CATALOG, "count": len(CATALOG)}
     if p == ["player"]:
         return player()
     if p == ["actors"]:
@@ -129,6 +203,10 @@ def route(method, path, q, body):
         fid = resolve(str(get("form")))
         if not fid:
             raise form_not_found(get("form"))
+        if FORMS[fid]["type"] not in ("NPC_", "LVLN"):
+            applied = check_properties(get("properties"), FORMS[fid])
+            return {"spawned": [dict(refId=f"0x{0xFF000900 + i:08X}", name=FORMS[fid]["name"], base=form(fid), properties=applied or None)
+                                for i in range(min(int(get("count", 1)), 50))]}
         out = []
         for _ in range(int(get("count", 1))):
             ref = f"0x{state['next_ref']:08X}"
@@ -156,7 +234,13 @@ def route(method, path, q, body):
             state["av"][get("name")] = float(get("value"))
             return {"name": get("name"), "current": float(get("value")), "base": float(get("value"))}
         if rest == ["perks"] and method == "GET":
-            return {"perks": [form(x) for x in state["perks"]]}
+            skills = {"0x000BABE4": "One-Handed", "0x000BABED": "Two-Handed"}
+
+            def perk(fid):
+                return dict(form(fid), skill=skills.get(fid), rank=1, ranks=5, internal=False,
+                            has=fid in state["perks"], requirementsMet=True, description="(mock) perk description")
+            ids = [f for f, v in FORMS.items() if v["type"] == "PERK"] if get("all") in ("true", "1") else state["perks"]
+            return {"perks": [perk(x) for x in ids]}
         if rest == ["perks"]:
             fid = resolve(str(get("perk")))
             state["perks"].add(fid)
@@ -173,8 +257,14 @@ def route(method, path, q, body):
             fid = resolve(str(get("item")))
             if not fid:
                 raise form_not_found(get("item"))
-            inv.setdefault(fid, [0, False])[0] += int(get("count", 1))
-            return {"item": form(fid), "added": int(get("count", 1))}
+            count = int(get("count", 1))
+            props = get("properties")
+            if not props:
+                inv.setdefault(fid, [0, False])[0] += count
+                return {"item": form(fid), "added": count}
+            applied = check_properties(props, FORMS[fid])
+            inv.setdefault(fid, [0, False])[0] += count
+            return {"item": form(fid), "added": count, "items": [{"item": form(fid), "properties": applied} for _ in range(count)]}
         if rest[:1] == ["inventory"]:
             fid = resolve(rest[1])
             have = inv.get(fid, [0])[0]
@@ -186,8 +276,14 @@ def route(method, path, q, body):
             return {"item": form(fid), "removed": n}
         if rest in (["equip"], ["unequip"]):
             fid = resolve(str(get("item")))
+            if not fid:
+                raise form_not_found(get("item"))
+            applied = check_properties(get("properties"), FORMS[fid])
             inv.setdefault(fid, [1, False])[1] = rest == ["equip"]
-            return {rest[0] + "ped": form(fid)}
+            out = {rest[0] + "ped": form(fid)}
+            if applied:
+                out["properties"] = applied
+            return out
         if rest == ["unequip-all"]:
             for v in inv.values():
                 v[1] = False

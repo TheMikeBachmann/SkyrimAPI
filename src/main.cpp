@@ -28,6 +28,8 @@ namespace
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
 	SKSE::Init(a_skse, { .log = true, .logName = "SkyrimAPI" });
+	// Flush every line so the log shows the last request before a crash.
+	spdlog::default_logger()->flush_on(spdlog::level::info);
 
 	spdlog::info("SkyrimAPI 0.1.0 loading on Skyrim {}", REL::Module::get().version().string());
 

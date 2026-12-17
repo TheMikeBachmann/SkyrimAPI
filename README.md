@@ -44,7 +44,8 @@ The server runs on its own threads. Each request is queued onto the game's main 
 Open `http://<deck-ip>:8790/` in any browser on your network; it connects on its own. The page is built into the DLL. It covers:
 
 - player stats and actor values
-- form search, with buttons to add, equip, learn, add as a perk, spawn or force a weather
+- an item browser: every normal player item by category and kind, with add, equip and drop, plus a **Customize** panel per weapon or armor piece (name, quality, up to two enchantment effects with strength sliders, charge, poison) that only offers choices that fit that item
+- an advanced form search for NPCs, spells, perks and weather, with buttons to spawn, learn, add as a perk or force a weather
 - inventory, with equip, unequip and remove
 - perks
 - nearby actors, with fight, kill, revive and delete
@@ -54,7 +55,7 @@ Open `http://<deck-ip>:8790/` in any browser on your network; it connects on its
 - raw requests to any endpoint
 - a live log of requests and game events
 
-**Target** sets which actor the add, equip and perk buttons act on. Clicking **Use** next to a nearby actor sets it to that actor.
+**Give to** sets which actor the add, equip and perk buttons act on. Clicking **Use** next to a nearby actor sets it to that actor.
 
 The source is [web/index.html](web/index.html). Opening the file directly also works, because the API allows cross-origin requests.
 
@@ -90,7 +91,7 @@ When a form, reference, actor value, setting or form type doesn't match, the err
 }
 ```
 
-Codes: `form_not_found`, `wrong_form_type`, `actor_not_found`, `ref_not_found`, `unknown_actor_value`, `unknown_setting`, `unknown_form_type`. Names are matched with typos, word order and `CamelCase` tolerated; hex IDs are checked for one-digit typos, swapped digits and the same local ID in another plugin. `GET /api/v1/forms?name=...` also returns `suggestions` when nothing matches exactly.
+Codes: `form_not_found`, `wrong_form_type`, `unsafe_item`, `unsafe_effect`, `unsafe_enchantment`, `unsafe_poison`, `invalid_properties`, `invalid_temper`, `actor_not_found`, `ref_not_found`, `unknown_actor_value`, `unknown_setting`, `unknown_form_type`. Names are matched with typos, word order and `CamelCase` tolerated; hex IDs are checked for one-digit typos, swapped digits and the same local ID in another plugin. `GET /api/v1/forms?name=...` also returns `suggestions` when nothing matches exactly.
 
 To let an AI agent drive the API, give it [docs/claude-prompt.md](docs/claude-prompt.md) as its system prompt, with the URL filled in.
 
@@ -122,18 +123,20 @@ Wherever a form or reference is expected, any of these work:
 | POST | `/actors/{ref}/moveto` | `{position:[x,y,z]}` or `{target}` | |
 | GET | `/actors/{ref}/av/{name}` | | Actor value by name, e.g. `Health`, `OneHanded`, `SpeedMult`, `CarryWeight`. |
 | POST | `/actors/{ref}/av` | `{name, value, op}` | `op`: `set`, `setBase`, `mod`, `restore` or `damage`. |
-| GET | `/actors/{ref}/perks` | | |
+| GET | `/actors/{ref}/perks` | `?all=true&skill=` | Perks the actor has. `all=true` lists every skill-tree perk with `has`, `rank`/`ranks`, `requirementsMet` and `description`. Each perk has `skill` and `internal` (unnamed bookkeeping perks outside the trees). |
 | POST | `/actors/{ref}/perks` | `{perk, rank}` | |
 | DELETE | `/actors/{ref}/perks/{perk}` | | |
 | POST | `/actors/{ref}/spells` | `{spell}` | |
 | DELETE | `/actors/{ref}/spells/{spell}` | | |
-| GET | `/actors/{ref}/inventory` | | Includes whether each item is worn. |
-| POST | `/actors/{ref}/inventory` | `{item, count}` | |
+| GET | `/actors/{ref}/inventory` | | Includes whether each item is worn, and `instances` for copies with properties. |
+| POST | `/actors/{ref}/inventory` | `{item, count, properties}` | `count` 1–100000 (1–100 with `properties`). `item` may be a leveled item list (`LVLI`), rolled once per `count`. |
 | DELETE | `/actors/{ref}/inventory/{item}` | `?count=` | Omit `count` to remove all. |
-| POST | `/actors/{ref}/equip` | `{item, hand, addIfMissing, force}` | Weapons, armor, spells. `hand` is `left` or `right`. |
+| POST | `/actors/{ref}/equip` | `{item, hand, addIfMissing, force, properties}` | Weapons, armor, spells, or an `LVLI` rolled once. `hand` is `left` or `right`. With `properties`, a new copy is made and equipped. |
+| GET | `/catalog` | `?category=&name=` | Every normal player item, grouped like the game's menus: `formId`, `name`, `category`, `group`, `value`, `weight`, `damage` or `armor`, `enchantment` (if built in), and `canTemper`/`canEnchant`/`canPoison`/`enchantKind`. Items marked `questRisk` (keys, notes, worthless misc items) may be tracked by quests. |
+| GET | `/enchanting` | | The only choices item properties accept: `weapon` and `armor` each with `effects` (`formId`, `name`, `description`, `maxMagnitude`/`maxDuration` the game itself uses, and the allowed `magnitudeCap`/`durationCap`) and ready-made `enchantments`, plus `poisons`, `temper` tiers and `charge` limits. |
 | POST | `/actors/{ref}/unequip` | `{item}` | |
 | POST | `/actors/{ref}/unequip-all` | | |
-| POST | `/spawn` | `{form, count, distance, combat, persist, at}` | NPCs, leveled lists (`LVLN`), creatures or items, placed in front of the player or `at` a reference. |
+| POST | `/spawn` | `{form, count, distance, combat, persist, at, properties}` | NPCs, leveled lists (`LVLN`, `LVLI`), creatures or items, placed in front of the player or `at` a reference. |
 | GET/PUT | `/world/time` | `{hour}` | |
 | GET/PUT | `/world/weather` | `{weather, immediate}` | |
 | POST | `/console` | `{command, target}` | Returns whatever the command printed to the console. |
@@ -142,6 +145,32 @@ Wherever a form or reference is expected, any of these work:
 | GET/PUT | `/camera/fov` | `{world, firstPerson, persist}` | |
 | POST | `/camera/view` | `{mode: "first"\|"third"}` | |
 | WS | `/events` | | Events: `death`, `hit`, `equip`, `unequip`, `inventory`, `menu`, `dataLoaded`, `gameLoaded`. Sending `ping` returns `pong`. |
+
+### Item properties
+
+`properties` gives each copy of an item its own data, like the game's own enchanting, smithing and renaming:
+
+```json
+{"item": "0x00012EB7", "properties": {
+  "name": "Ember",
+  "temper": "legendary",
+  "enchantment": {"effects": [{"effect": "<MGEF id>", "magnitude": 20}]},
+  "charge": 3000,
+  "poison": {"poison": "<ALCH id>", "count": 5}
+}}
+```
+
+| property | applies to | value |
+|---|---|---|
+| `name` | any item | Custom name, up to 100 characters. |
+| `temper` | weapons, armor | `fine`, `superior`, `exquisite`, `flawless`, `epic`, `legendary`, or a number from 1.0 (none) to 5.0 (1.6 is Legendary). |
+| `enchantment` | weapons (not staves) and armor without a built-in enchantment | A ready-made enchantment from `GET /enchanting`, or `{"effects": [{effect, magnitude, duration}]}` with 1–4 effects from `GET /enchanting` to create a new one. Missing `magnitude`/`duration` default to the strongest the game uses. |
+| `charge` | weapons getting a new enchantment | Charge capacity, 100–10000; default 3000 (a grand soul gem). |
+| `poison` | weapons (not staves) | A poison from `GET /enchanting`, or `{poison, count}` for 1–100 hits. |
+
+**Safety.** The server only hands out normal player items (named, playable, with a model; not bound weapons or creature skins), and only enchantment effects, enchantments and poisons that the game itself puts on player gear (armor effects that harm the wearer are excluded). Anything else is refused with an `unsafe_*` code and suggestions. Magnitudes are capped at 5× and durations at 3× the strongest the game uses; out-of-range numbers are clamped and reported under `adjusted`. Enchanting runs through the game's own enchanting-table function.
+
+Properties that don't fit a chosen item return `400` with `code: "invalid_properties"` and a `problems` list. For items rolled from a leveled list, they are skipped instead and listed under `ignored`. Skyrim has no random per-item stats; random loot comes from leveled item lists, so passing an `LVLI` such as an enchanted-weapon list gives a random level-appropriate item.
 
 Graphics settings: values in `SkyrimPrefs.ini` (collection `prefs`) can be changed live, but many renderer options such as shadows, resolution and AA are only read at startup. To apply those, use `persist: true` and restart the game.
 
@@ -192,6 +221,8 @@ src/Server.cpp   Crow HTTP + WebSocket server. No CommonLib headers.
 src/Config.cpp   SkyrimAPI.json loading.
 src/Routes.cpp   Route table and handlers; runs work on the game thread.
 src/Forms.cpp    Form/reference ID resolution and JSON descriptions.
+src/Catalog.cpp  Which items are normal player items, and the grouped item list.
+src/Items.cpp    Item properties: safe effect lists, clamping, enchanting via the game.
 src/Suggest.cpp  Fuzzy "did you mean" suggestions for failed lookups.
 src/Game.cpp     Console execution and placement helpers.
 src/Events.cpp   Game event sinks forwarded over WebSocket.

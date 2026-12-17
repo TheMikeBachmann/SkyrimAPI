@@ -18,6 +18,8 @@
   main { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 12px; padding: 12px; }
   section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; min-width: 0; }
   section.wide { grid-column: 1 / -1; }
+  section.span2 { grid-column: span 2; }
+  @media (max-width: 780px) { section.span2 { grid-column: auto; } }
   h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .8px; color: var(--dim); margin: 0 0 8px;
        display: flex; justify-content: space-between; align-items: center; }
   input, select, textarea, button { font: inherit; color: var(--text); background: #111317; border: 1px solid var(--line);
@@ -37,8 +39,20 @@
   .pill.ok { background: #1f3a24; color: var(--ok); } .pill.err { background: #3d2020; color: var(--err); }
   .pill.warn { background: #3b321c; color: var(--accent); }
   .list { max-height: 260px; overflow: auto; border-top: 1px solid var(--line); }
-  .item { display: flex; gap: 6px; align-items: center; padding: 4px 2px; border-bottom: 1px solid #23262c; }
-  .item .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .list.tall { max-height: 420px; }
+  .group { font-size: 12px; color: var(--accent); padding: 6px 2px 2px; border-bottom: 1px solid var(--line); }
+  .desc { flex-basis: 100%; font-size: 12px; color: var(--dim); }
+  .has { color: var(--ok); }
+  .items-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(300px, 2fr); gap: 12px; }
+  @media (max-width: 900px) { .items-grid { grid-template-columns: 1fr; } }
+  .custom { border: 1px solid var(--line); border-radius: 5px; padding: 8px 10px; align-self: start; }
+  .custom h3 { font-size: 12px; color: var(--accent); margin: 10px 0 4px; font-weight: 600; text-transform: uppercase; letter-spacing: .6px; }
+  .custom input[type=range] { width: 150px; flex: none; }
+  .custom .effect { border-left: 2px solid var(--line); padding-left: 8px; margin-bottom: 6px; }
+  .result { font-size: 12px; margin-top: 6px; white-space: pre-wrap; }
+  .item .stat { font-family: var(--mono); font-size: 11px; color: var(--dim); min-width: 64px; text-align: right; }
+  .item { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; padding: 4px 2px; border-bottom: 1px solid #23262c; }
+  .item .name { flex: 1 1 200px; min-width: 140px; overflow-wrap: anywhere; }
   .item .meta { font-family: var(--mono); font-size: 11px; color: var(--dim); }
   .tag { font-family: var(--mono); font-size: 11px; color: var(--info); }
   .worn { color: var(--accent); }
@@ -105,27 +119,48 @@
       <button onclick="setWeather()">Force</button></div>
   </section>
 
-  <!-- Form search -->
-  <section>
-    <h2>Find forms</h2>
+  <!-- Items -->
+  <section class="wide">
+    <h2>Items <span class="meta" id="catalogCount"></span></h2>
     <div class="row">
-      <input id="searchName" placeholder="name or editor id (e.g. iron, bandit, armsman)">
+      <select id="catCategory"></select>
+      <select id="catGroup"><option value="">all kinds</option></select>
+      <input id="catFilter" placeholder="filter by name, e.g. glass, health, ebony">
+      <select id="catSort"><option value="name">sort by name</option><option value="value">sort by value</option><option value="power">sort by damage / armor</option></select>
+      <label title="Keys, notes and worthless misc items can belong to quests; having them early can confuse a quest"><input type="checkbox" id="catQuest"> show keys, notes &amp; quest-like items</label>
+    </div>
+    <div class="row">
+      <label>give to <input id="actionTarget" value="player" style="width:110px" title="Who items and perks go to: player, or a reference ID from Nearby actors"></label>
+      <label>count <input id="itemCount" type="number" value="1" min="1" max="100000" style="width:80px"></label>
+      <span class="meta">Customize a weapon or armor to name, temper, enchant or poison it.</span>
+    </div>
+    <div class="items-grid">
+      <div id="catalog" class="list tall"><div class="empty">Connect to load the item list.</div></div>
+      <div id="custom" class="custom"><div class="empty">Pick “Customize” on a weapon or piece of armor.</div></div>
+    </div>
+  </section>
+
+  <!-- Form search -->
+  <section class="span2">
+    <h2>Find anything (advanced)</h2>
+    <div class="row">
+      <input id="searchName" placeholder="name or editor id (e.g. bandit, dragon, fireball)">
       <select id="searchType">
-        <option value="">any type</option><option>WEAP</option><option>ARMO</option><option>AMMO</option>
-        <option>ALCH</option><option>INGR</option><option>BOOK</option><option>MISC</option><option>SCRL</option>
-        <option>SLGM</option><option>KEYM</option><option value="NPC_">NPC_</option><option>LVLN</option>
+        <option value="">any type</option><option value="NPC_">NPC_</option><option>LVLN</option>
         <option>PERK</option><option>SPEL</option><option>SHOU</option><option>WTHR</option>
+        <option>WEAP</option><option>ARMO</option><option>AMMO</option><option>ALCH</option><option>INGR</option>
+        <option>BOOK</option><option>MISC</option><option>SCRL</option><option>SLGM</option><option>KEYM</option>
+        <option>LVLI</option><option>ENCH</option><option>MGEF</option>
       </select>
       <button class="primary" onclick="searchForms()">Search</button>
     </div>
-    <div class="row"><label>count <input id="itemCount" type="number" value="1" min="1" style="width:64px"></label>
-      <label><input type="checkbox" id="spawnHostile"> spawn hostile</label>
-      <label>target <input id="actionTarget" value="player" style="width:110px" title="Reference that items/perks are applied to"></label></div>
-    <div id="results" class="list"><div class="empty">Search for an item, NPC, perk or spell.</div></div>
+    <div class="row"><label><input type="checkbox" id="spawnHostile"> spawned NPCs are hostile</label>
+      <span class="meta">Items that aren't normal player items are refused by the server.</span></div>
+    <div id="results" class="list"><div class="empty">Search for an NPC, spell, perk, weather or any other record.</div></div>
   </section>
 
   <!-- Inventory -->
-  <section>
+  <section class="span2">
     <h2>Inventory <span><label><input type="checkbox" id="wornOnly"> worn only</label>
       <button class="small" onclick="loadInventory()">Refresh</button>
       <button class="small danger" onclick="call('POST',`/actors/${seg(target())}/unequip-all`).then(loadInventory)">Unequip all</button></span></h2>
@@ -134,9 +169,15 @@
   </section>
 
   <!-- Perks -->
-  <section>
-    <h2>Perks <button class="small" onclick="loadPerks()">Refresh</button></h2>
-    <div id="perks" class="list"><div class="empty">Not loaded</div></div>
+  <section class="wide">
+    <h2>Perks <span><button class="small" onclick="loadPerks()">Refresh</button></span></h2>
+    <div class="row">
+      <select id="perkSkill" onchange="renderPerks()"><option value="">all skills</option></select>
+      <input id="perkFilter" placeholder="filter by name">
+      <label><input type="checkbox" id="perkMine" onchange="renderPerks()"> only ones they have</label>
+      <label><input type="checkbox" id="perkInternal" onchange="renderPerks()"> show internal perks</label>
+    </div>
+    <div id="perks" class="list tall"><div class="empty">Not loaded</div></div>
   </section>
 
   <!-- Nearby actors -->
@@ -254,7 +295,8 @@ async function connect() {
     setPill($('gameInfo'), `Skyrim ${s.gameVersion} · ${s.inWorld ? 'in game' : s.dataLoaded ? 'main menu' : 'loading'}${s.paused ? ' · paused' : ''}`,
       s.inWorld ? 'ok' : 'warn');
     openEvents();
-    if (s.inWorld) { loadPlayer(); loadInventory(); getFov(); }
+    if (s.dataLoaded) { loadEnchanting(); loadCatalog(); }
+    if (s.inWorld) { loadPlayer(); loadInventory(); loadPerks(); getFov(); }
   } catch (e) {
     setPill($('status'), 'unreachable', 'err');
   }
@@ -318,9 +360,241 @@ async function getFov() {
 }
 const setFov = () => call('PUT', '/camera/fov', { world: +$('fovWorld').value, firstPerson: +$('fovFirst').value, persist: $('fovPersist').checked });
 
-// ---- form search ------------------------------------------------------------
-const ITEM_TYPES = ['WEAP', 'ARMO', 'AMMO', 'ALCH', 'INGR', 'BOOK', 'MISC', 'SCRL', 'SLGM', 'KEYM', 'LIGH'];
-const EQUIP_TYPES = ['WEAP', 'ARMO', 'AMMO', 'SPEL', 'LIGH'];
+// ---- item catalog --------------------------------------------------------------
+// GET /catalog lists only normal player items, grouped like the game's menus,
+// so nothing here needs a form ID or any knowledge of the game's data.
+const ITEM_TYPES = ['WEAP', 'ARMO', 'AMMO', 'ALCH', 'INGR', 'BOOK', 'MISC', 'SCRL', 'SLGM', 'KEYM', 'LIGH', 'LVLI'];
+const EQUIP_TYPES = ['WEAP', 'ARMO', 'AMMO', 'SPEL', 'LIGH', 'LVLI'];
+const EQUIP_CATEGORIES = ['Weapons', 'Ammo', 'Heavy armor', 'Light armor', 'Clothing', 'Jewelry'];
+const canEquip = (it) => EQUIP_CATEGORIES.includes(it.category) || it.group === 'Torches';
+const canCustomize = (it) => it.canTemper || it.canEnchant || it.canPoison || it.category === 'Jewelry' || it.category === 'Clothing';
+const count = () => Math.min(100000, Math.max(1, Math.round(+$('itemCount').value || 1)));
+const ROW_LIMIT = 400;
+
+let catalog = null;
+async function loadCatalog() {
+  const r = await call('GET', '/catalog');
+  catalog = r.items;
+  const sel = $('catCategory'), current = sel.value;
+  const cats = [...new Set(catalog.map(i => i.category))];
+  sel.length = 0;
+  sel.append(new Option(`everything (${catalog.length})`, ''));
+  for (const c of cats) sel.append(new Option(`${c} (${catalog.filter(i => i.category === c).length})`, c));
+  sel.value = current && cats.includes(current) ? current : cats[0];
+  $('catalogCount').textContent = `${catalog.length} items`;
+  fillGroups();
+}
+const catalogVisible = (it) => $('catQuest').checked || !it.questRisk;
+function fillGroups() {
+  const sel = $('catGroup'), current = sel.value, cat = $('catCategory').value;
+  const groups = [...new Set(catalog.filter(i => (!cat || i.category === cat) && catalogVisible(i)).map(i => i.group))].sort();
+  sel.length = 1;
+  for (const g of groups) sel.append(new Option(g, g));
+  sel.value = groups.includes(current) ? current : '';
+  sel.hidden = groups.length < 2;
+  renderCatalog();
+}
+const power = (it) => it.damage ?? it.armor ?? 0;
+function statText(it) {
+  if (it.damage != null) return `${it.damage} dmg`;
+  if (it.armor != null) return `${it.armor} armor`;
+  return '';
+}
+function renderCatalog() {
+  if (!catalog) return;
+  const cat = $('catCategory').value, group = $('catGroup').value;
+  const words = $('catFilter').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const sort = $('catSort').value;
+  let items = catalog.filter(i => (!cat || i.category === cat) && (!group || i.group === group) && catalogVisible(i) &&
+    words.every(w => (i.name + ' ' + i.group + ' ' + (i.enchantment || '')).toLowerCase().includes(w)));
+  if (sort === 'value') items = [...items].sort((a, b) => b.value - a.value);
+  if (sort === 'power') items = [...items].sort((a, b) => power(b) - power(a));
+  const el = $('catalog');
+  if (!items.length) { el.innerHTML = '<div class="empty">Nothing matches.</div>'; return; }
+  el.innerHTML = '';
+  let lastGroup = null;
+  for (const it of items.slice(0, ROW_LIMIT)) {
+    if (sort === 'name' && !group && it.group !== lastGroup) {
+      lastGroup = it.group;
+      const h = document.createElement('div');
+      h.className = 'group';
+      h.textContent = cat ? it.group : `${it.category} · ${it.group}`;
+      el.append(h);
+    }
+    const row = document.createElement('div');
+    row.className = 'item';
+    row.innerHTML = `<span class="name">${esc(it.name)}` +
+      (it.enchantment ? ` <span class="meta" title="Already enchanted">✦ ${esc(it.enchantment)}</span>` : '') + `</span>` +
+      `<span class="stat">${esc(statText(it))}</span><span class="stat">${it.value} gold</span><span class="stat">${it.weight} wt</span>`;
+    const btn = (label, fn, cls, title) => { const b = document.createElement('button'); b.className = 'small ' + (cls || ''); b.textContent = label; b.onclick = fn; if (title) b.title = title; row.append(b); };
+    btn('Add', () => call('POST', `/actors/${seg(target())}/inventory`, { item: it.formId, count: count() }), '', 'Add to the inventory (count above)');
+    if (canEquip(it)) btn('Equip', () => call('POST', `/actors/${seg(target())}/equip`, { item: it.formId }));
+    btn('Drop', () => call('POST', '/spawn', { form: it.formId, count: Math.min(count(), 50) }), '', 'Place it on the ground in front of the player');
+    if (canCustomize(it)) btn('Customize', () => openCustom(it), 'primary');
+    el.append(row);
+  }
+  if (items.length > ROW_LIMIT) el.insertAdjacentHTML('beforeend', `<div class="empty">${items.length - ROW_LIMIT} more; narrow it down with the filter.</div>`);
+}
+$('catCategory').onchange = fillGroups;
+$('catGroup').onchange = renderCatalog;
+$('catSort').onchange = renderCatalog;
+$('catQuest').onchange = fillGroups;
+$('catFilter').addEventListener('input', renderCatalog);
+
+// ---- customizing one item --------------------------------------------------------
+// GET /enchanting lists only effects and poisons the game itself puts on player
+// gear, with the strongest values it uses; the sliders stay within what the
+// server allows, and the server clamps anything else.
+let enchOpts = null;
+async function loadEnchanting() { enchOpts = await call('GET', '/enchanting'); if (customItem) renderCustom(); }
+let customItem = null;
+const EFFECT_ROWS = 2;
+function openCustom(it) { customItem = it; renderCustom(); $('custom').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+const kindEffects = () => customItem?.canEnchant && enchOpts ? enchOpts[customItem.enchantKind].effects : null;
+const chosenEffect = (i) => kindEffects()?.find(e => e.formId === $('cuEff' + i)?.value);
+
+function renderCustom() {
+  const el = $('custom'), it = customItem;
+  if (!it) { el.innerHTML = '<div class="empty">Pick “Customize” on a weapon or piece of armor.</div>'; return; }
+  const effects = kindEffects();
+  const tiers = (enchOpts?.temper || []).map(t => `<option value="${t.name === 'none' ? '' : t.name}">${t.name === 'none' ? 'normal' : t.name}</option>`).join('');
+  let html = `<div class="row"><b class="grow">${esc(it.name)}</b><span class="meta">${esc(it.category)} · ${esc(it.group)}</span>
+      <button class="small" onclick="customItem=null;renderCustom()" title="Close">✕</button></div>
+    <div class="row"><label>custom name <input id="cuName" maxlength="100" placeholder="${esc(it.name)}" style="width:200px"></label></div>`;
+  if (it.canTemper) html += `<div class="row"><label>quality <select id="cuTemper">${tiers}</select></label><span class="meta">like improving it at a grindstone or workbench</span></div>`;
+  if (effects) {
+    html += `<h3>Enchantment</h3>`;
+    for (let i = 1; i <= EFFECT_ROWS; i++) {
+      html += `<div class="effect"><div class="row"><label>${i === 1 ? 'effect' : 'second effect'} <select id="cuEff${i}"><option value="">none</option>` +
+        effects.map(e => `<option value="${esc(e.formId)}">${esc(e.name)}</option>`).join('') + `</select></label></div>
+        <div class="row" id="cuMagRow${i}" hidden><label>strength <input id="cuMag${i}" type="range" min="1"> <span id="cuMagV${i}" class="meta"></span></label></div>
+        <div class="row" id="cuDurRow${i}" hidden><label>seconds <input id="cuDur${i}" type="range" min="1"> <span id="cuDurV${i}" class="meta"></span></label></div>
+        <div class="desc" id="cuDesc${i}"></div></div>`;
+    }
+    if (it.enchantKind === 'weapon') {
+      const ch = enchOpts.charge;
+      html += `<div class="row" id="cuChargeRow" hidden><label>charge <input id="cuCharge" type="range" min="${ch.min}" max="${ch.max}" step="100" value="${ch.default}"> <span id="cuChargeV" class="meta"></span></label>
+        <span class="meta">${ch.default} is a grand soul gem</span></div>`;
+    }
+  } else if (it.enchantment) {
+    html += `<div class="desc" style="margin:6px 0">Already enchanted (${esc(it.enchantment)}). To choose your own enchantment, pick a plain version of this item.</div>`;
+  } else if (it.canEnchant && !enchOpts) {
+    html += `<div class="desc">Enchantment options are still loading…</div>`;
+  }
+  if (it.canPoison && enchOpts) {
+    html += `<h3>Poison</h3><div class="row"><label>poison <select id="cuPoison"><option value="">none</option>` +
+      enchOpts.poisons.map(x => `<option value="${esc(x.formId)}">${esc(x.name)}</option>`).join('') + `</select></label>
+      <label id="cuHitsRow" hidden>hits <input id="cuHits" type="range" min="1" max="${Math.min(enchOpts.maxPoisonHits, 20)}" value="1"> <span id="cuHitsV" class="meta"></span></label></div>`;
+  }
+  html += `<h3>Make it</h3><div class="row"><label>copies <input id="cuCount" type="number" min="1" max="20" value="1" style="width:56px"></label><span class="grow"></span>
+      <button class="primary" id="cuAdd">Add to inventory</button>` +
+      (canEquip(it) ? `<button id="cuEquip">Equip</button>` : '') + `<button id="cuDrop">Drop nearby</button></div>
+    <div id="cuSummary" class="meta"></div><div id="cuResult" class="result"></div>`;
+  el.innerHTML = html;
+
+  for (let i = 1; i <= EFFECT_ROWS; i++) {
+    if (!$('cuEff' + i)) break;
+    $('cuEff' + i).onchange = () => setupEffect(i);
+    $('cuMag' + i).oninput = $('cuDur' + i).oninput = updateCustom;
+  }
+  for (const id of ['cuName', 'cuTemper', 'cuCharge', 'cuPoison', 'cuHits']) $(id)?.addEventListener('input', updateCustom);
+  $('cuAdd').onclick = () => makeCustom('add');
+  $('cuEquip') && ($('cuEquip').onclick = () => makeCustom('equip'));
+  $('cuDrop').onclick = () => makeCustom('drop');
+  updateCustom();
+}
+function setupEffect(i) {
+  const e = chosenEffect(i);
+  $('cuMagRow' + i).hidden = !e?.hasMagnitude;
+  $('cuDurRow' + i).hidden = !e?.hasDuration;
+  if (e?.hasMagnitude) { const m = $('cuMag' + i); m.max = e.magnitudeCap; m.value = Math.max(1, Math.round(e.maxMagnitude)); }
+  if (e?.hasDuration) { const d = $('cuDur' + i); d.max = e.durationCap; d.value = e.maxDuration; }
+  // The same effect can't be chosen twice.
+  for (let j = 1; j <= EFFECT_ROWS; j++) {
+    if (j === i || !$('cuEff' + j)) continue;
+    for (const o of $('cuEff' + j).options) o.disabled = !!o.value && o.value === $('cuEff' + i).value;
+  }
+  updateCustom();
+}
+function updateCustom() {
+  const bits = [];
+  let enchanted = false;
+  for (let i = 1; i <= EFFECT_ROWS; i++) {
+    const e = chosenEffect(i);
+    if (!$('cuDesc' + i)) break;
+    if (!e) { $('cuDesc' + i).textContent = ''; continue; }
+    enchanted = true;
+    const mag = e.hasMagnitude ? +$('cuMag' + i).value : 0, dur = e.hasDuration ? +$('cuDur' + i).value : 0;
+    if (e.hasMagnitude) $('cuMagV' + i).textContent = `${mag}  (strongest in the game: ${Math.round(e.maxMagnitude)})`;
+    if (e.hasDuration) $('cuDurV' + i).textContent = `${dur}s  (game: ${e.maxDuration}s)`;
+    $('cuDesc' + i).textContent = (e.description || '').replace(/<mag>/gi, mag).replace(/<dur>/gi, dur).replace(/<[^>]*>/g, '');
+    bits.push(e.name + (e.hasMagnitude ? ` ${mag}` : '') + (e.hasDuration ? ` for ${dur}s` : ''));
+  }
+  if ($('cuChargeRow')) { $('cuChargeRow').hidden = !enchanted; $('cuChargeV').textContent = $('cuCharge').value; }
+  if ($('cuHitsRow')) { $('cuHitsRow').hidden = !$('cuPoison').value; $('cuHitsV').textContent = $('cuHits').value; }
+  if ($('cuName').value.trim()) bits.unshift(`“${$('cuName').value.trim()}”`);
+  if ($('cuTemper')?.value) bits.push($('cuTemper').value);
+  if ($('cuPoison')?.value) bits.push(`${$('cuPoison').selectedOptions[0].text} ×${$('cuHits').value}`);
+  $('cuSummary').textContent = bits.length ? 'Will make: ' + bits.join(' · ') : 'Nothing chosen yet: this makes a plain copy.';
+}
+function customProps() {
+  const p = {}, it = customItem;
+  const name = $('cuName').value.trim();
+  if (name) p.name = name;
+  if ($('cuTemper')?.value) p.temper = $('cuTemper').value;
+  const effects = [];
+  for (let i = 1; i <= EFFECT_ROWS; i++) {
+    const e = chosenEffect(i);
+    if (!e) continue;
+    const x = { effect: e.formId };
+    if (e.hasMagnitude) x.magnitude = +$('cuMag' + i).value;
+    if (e.hasDuration) x.duration = +$('cuDur' + i).value;
+    effects.push(x);
+  }
+  if (effects.length) {
+    p.enchantment = { effects };
+    if (it.enchantKind === 'weapon') p.charge = +$('cuCharge').value;
+  }
+  if ($('cuPoison')?.value) p.poison = { poison: $('cuPoison').value, count: +$('cuHits').value };
+  return Object.keys(p).length ? p : undefined;
+}
+async function makeCustom(action) {
+  const it = customItem, properties = customProps();
+  const copies = Math.min(20, Math.max(1, Math.round(+$('cuCount').value || 1)));
+  const out = $('cuResult');
+  out.className = 'result meta';
+  out.textContent = 'Working…';
+  try {
+    let r, made = [];
+    if (action === 'add') {
+      r = await call('POST', `/actors/${seg(target())}/inventory`, { item: it.formId, count: copies, properties });
+      made = (r.items || []).map(x => x.properties).filter(Boolean);
+    } else if (action === 'equip') {
+      r = await call('POST', `/actors/${seg(target())}/equip`, { item: it.formId, properties });
+      made = [r.properties].filter(Boolean);
+    } else {
+      r = await call('POST', '/spawn', { form: it.formId, count: copies, properties });
+      made = (r.spawned || []).map(x => x.properties).filter(Boolean);
+    }
+    const notes = [...new Set(made.flatMap(m => [...(m.adjusted || []), ...(m.ignored || [])]))];
+    out.className = 'result s2';
+    out.textContent = { add: `Added ${copies} to the inventory.`, equip: 'Equipped.', drop: `Dropped ${copies} nearby.` }[action] +
+      (notes.length ? '\nNote: ' + notes.join('\nNote: ') : '');
+  } catch (e) {
+    out.className = 'result s4';
+    out.textContent = e.message + (e.data?.problems ? '\n' + e.data.problems.join('\n') : '');
+  }
+}
+
+// ---- find anything (advanced) -----------------------------------------------------
+function describeInstance(x) {
+  const bits = [];
+  if (x.temper) bits.push('temper ' + x.temper.toFixed(1));
+  if (x.enchantment) bits.push(x.enchantment.name || x.enchantment.formId);
+  if (x.charge != null) bits.push('charge ' + Math.round(x.charge));
+  if (x.poison) bits.push('poison: ' + (x.poison.name || x.poison.formId));
+  return (x.name ? `"${x.name}" ` : '') + (bits.length ? `(${bits.join(', ')})` : '') + (x.count > 1 ? ` ×${x.count}` : '') + (x.worn ? ' ●' : '');
+}
 async function searchForms() {
   const q = new URLSearchParams();
   if ($('searchName').value.trim()) q.set('name', $('searchName').value.trim());
@@ -335,14 +609,14 @@ async function searchForms() {
     row.className = 'item';
     row.innerHTML = `<span class="tag">${esc(f.type)}</span><span class="name" title="${esc(f.editorId || '')}">${esc(f.name || f.editorId || '(unnamed)')}</span><span class="meta">${esc(f.formId)}</span>`;
     const btn = (label, fn, cls) => { const b = document.createElement('button'); b.className = 'small ' + (cls || ''); b.textContent = label; b.onclick = fn; row.append(b); };
-    const id = f.formId, count = () => Math.max(1, +$('itemCount').value || 1);
+    const id = f.formId;
     if (ITEM_TYPES.includes(f.type)) btn('Add', () => call('POST', `/actors/${seg(target())}/inventory`, { item: id, count: count() }));
     if (EQUIP_TYPES.includes(f.type)) btn('Equip', () => call('POST', `/actors/${seg(target())}/equip`, { item: id }));
     if (f.type === 'PERK') btn('Add perk', () => call('POST', `/actors/${seg(target())}/perks`, { perk: id }).then(loadPerks));
     if (f.type === 'SPEL') btn('Learn', () => call('POST', `/actors/${seg(target())}/spells`, { spell: id }));
     if (f.type === 'WTHR') btn('Force', () => call('PUT', '/world/weather', { weather: id }));
     if (['NPC_', 'LVLN'].includes(f.type) || ITEM_TYPES.includes(f.type))
-      btn('Spawn', () => call('POST', '/spawn', { form: id, count: count(), combat: $('spawnHostile').checked }).then(loadActors));
+      btn('Spawn', () => call('POST', '/spawn', { form: id, count: Math.min(count(), 50), combat: $('spawnHostile').checked }).then(loadActors));
     btn('Copy', () => navigator.clipboard?.writeText(id));
     el.append(row);
   }
@@ -366,7 +640,9 @@ function renderInventory() {
   for (const i of items) {
     const row = document.createElement('div');
     row.className = 'item';
-    row.innerHTML = `<span class="tag">${esc(i.type)}</span><span class="name ${i.worn ? 'worn' : ''}">${esc(i.name || i.formId)}${i.worn ? ' ●' : ''}</span><span class="meta">×${i.count}</span>`;
+    const extra = (i.instances || []).map(describeInstance).join('; ');
+    row.innerHTML = `<span class="tag">${esc(i.type)}</span><span class="name ${i.worn ? 'worn' : ''}">${esc(i.name || i.formId)}${i.worn ? ' ●' : ''}` +
+      (extra ? `<br><span class="meta">${esc(extra)}</span>` : '') + `</span><span class="meta">×${i.count}</span>`;
     const b = (label, fn, cls) => { const x = document.createElement('button'); x.className = 'small ' + (cls || ''); x.textContent = label; x.onclick = fn; row.append(x); };
     if (EQUIP_TYPES.includes(i.type))
       b(i.worn ? 'Unequip' : 'Equip', () => call('POST', `/actors/${seg(target())}/${i.worn ? 'unequip' : 'equip'}`, { item: i.formId }).then(loadInventory));
@@ -378,22 +654,65 @@ function renderInventory() {
 $('wornOnly').onchange = renderInventory;
 
 // ---- perks --------------------------------------------------------------------
+// All skill-tree perks with has/requirement flags, plus the actor's other perks.
+let perkCache = null;
 async function loadPerks() {
-  const r = await call('GET', `/actors/${seg(target())}/perks`);
+  const r = await call('GET', `/actors/${seg(target())}/perks?all=true`);
+  perkCache = r.perks;
+  // Skill names come from the game, in tree order.
+  const sel = $('perkSkill'), current = sel.value;
+  const skills = [...new Set(perkCache.map(p => p.skill).filter(Boolean))];
+  sel.length = 1;
+  for (const sk of skills) sel.append(new Option(sk, sk));
+  sel.value = skills.includes(current) ? current : '';
+  renderPerks();
+}
+function renderPerks() {
   const el = $('perks');
-  if (!r.perks.length) { el.innerHTML = '<div class="empty">No perks.</div>'; return; }
+  if (!perkCache) return;
+  const filter = $('perkFilter').value.trim().toLowerCase();
+  const skill = $('perkSkill').value;
+  const perks = perkCache.filter(p =>
+    (!skill || p.skill === skill) &&
+    (!$('perkMine').checked || p.has) &&
+    ($('perkInternal').checked || !p.internal) &&
+    (!filter || String(p.name || p.editorId || '').toLowerCase().includes(filter)));
+  if (!perks.length) { el.innerHTML = '<div class="empty">No perks match.</div>'; return; }
   el.innerHTML = '';
-  for (const p of r.perks.sort((a, b) => String(a.name).localeCompare(String(b.name)))) {
+  let group = null;
+  for (const p of perks) {
+    const g = p.skill || 'Not in a skill tree';
+    if (g !== group) {
+      group = g;
+      const h = document.createElement('div');
+      h.className = 'group';
+      const owned = perks.filter(x => (x.skill || 'Not in a skill tree') === g && x.has).length;
+      h.textContent = `${g} — ${owned} owned`;
+      el.append(h);
+    }
     const row = document.createElement('div');
     row.className = 'item';
-    row.innerHTML = `<span class="name">${esc(p.name || p.editorId || p.formId)}</span><span class="meta">${esc(p.formId)}</span>`;
-    const x = document.createElement('button');
-    x.className = 'small danger'; x.textContent = 'Remove';
-    x.onclick = () => call('DELETE', `/actors/${seg(target())}/perks/${seg(p.formId)}`).then(loadPerks);
-    row.append(x);
+    const label = p.name || p.editorId || (p.internal ? 'unnamed internal perk' : p.formId);
+    const rank = p.ranks > 1 ? ` <span class="meta">rank ${p.rank}/${p.ranks}</span>` : '';
+    const req = p.has || p.requirementsMet !== false ? '' : ' <span class="meta" title="Skill level or other requirement not met; adding it anyway still works">req. not met</span>';
+    row.innerHTML = `<span class="name ${p.has ? 'has' : ''}">${p.has ? '✓ ' : ''}${esc(label)}${rank}${req}</span><span class="meta">${esc(p.formId)}</span>`;
+    const b = document.createElement('button');
+    b.className = 'small ' + (p.has ? 'danger' : '');
+    b.textContent = p.has ? 'Remove' : 'Add';
+    b.onclick = () => (p.has
+      ? call('DELETE', `/actors/${seg(target())}/perks/${seg(p.formId)}`)
+      : call('POST', `/actors/${seg(target())}/perks`, { perk: p.formId })).then(loadPerks);
+    row.append(b);
+    if (p.description) {
+      const d = document.createElement('div');
+      d.className = 'desc';
+      d.textContent = p.description;
+      row.append(d);
+    }
     el.append(row);
   }
 }
+$('perkFilter').addEventListener('input', renderPerks);
 
 // ---- actors -----------------------------------------------------------------
 async function loadActors() {

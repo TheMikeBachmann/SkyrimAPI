@@ -14,6 +14,9 @@ namespace suggest
 		Perk,
 		Spell,
 		Weather,
+		Enchantment,  // ENCH
+		MagicEffect,  // MGEF
+		Poison,       // ALCH
 	};
 
 	// Forms a failed form reference (hex ID, plugin|ID, editor ID or name) may

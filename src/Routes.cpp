@@ -1,6 +1,9 @@
 // REST routes. Dispatch() runs on a network thread; every handler body runs on
 // the game's main thread via SKSE's task interface.
 #include "Api.h"
+#include "Catalog.h"
+#include "Errors.h"
+#include "Items.h"
 #include "Forms.h"
 #include "Game.h"
 #include "Suggest.h"
@@ -9,29 +12,15 @@
 #include <cctype>
 #include <cmath>
 #include <functional>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace
 {
 	using api::Response;
 
-	struct ApiError : std::runtime_error
-	{
-		ApiError(int a_status, const std::string& a_msg) :
-			std::runtime_error(a_msg), status(a_status) {}
-
-		// Machine-readable error code plus "did you mean" candidates, merged
-		// into the error body as {"code": ..., "suggestions": [...]}.
-		ApiError(int a_status, const std::string& a_msg, std::string a_code, json a_suggestions) :
-			std::runtime_error(a_msg), status(a_status)
-		{
-			extra["code"] = std::move(a_code);
-			extra["suggestions"] = a_suggestions.is_array() ? std::move(a_suggestions) : json::array();
-		}
-
-		int  status;
-		json extra = json::object();
-	};
+	using api::ApiError;
 
 	struct Ctx
 	{
@@ -147,32 +136,175 @@ namespace
 		return ref;
 	}
 
-	[[noreturn]] void ThrowFormNotFound(const json& a_id, suggest::Want a_want)
-	{
-		throw ApiError(404, std::format("no form matches {}", a_id.dump()), "form_not_found", suggest::Forms(a_id, a_want));
-	}
+	using api::ThrowFormNotFound;
 
 	template <class T>
 	T* RequireForm(const Ctx& c, const char* a_key, std::string_view a_what, suggest::Want a_want)
 	{
-		const auto& id = c.require(a_key);
-		auto        form = forms::Resolve(id);
-		if (!form) {
-			ThrowFormNotFound(id, a_want);
+		return api::RequireFormAs<T>(c.require(a_key), a_key, a_what, a_want);
+	}
+
+	items::Properties PropertiesOf(const Ctx& c)
+	{
+		auto j = c.find("properties");
+		return items::Parse(j ? *j : json());
+	}
+
+	// For an item the caller chose directly, properties that don't fit are an
+	// error. (For items rolled from a leveled list they are skipped instead.)
+	void RequireFits(const items::Properties& a_props, const RE::TESBoundObject* a_item)
+	{
+		auto problems = items::Problems(a_props, a_item);
+		if (problems.empty()) {
+			return;
 		}
-		auto typed = form->As<T>();
-		if (!typed) {
-			// Right name, wrong record type: suggest same-named forms that fit.
-			json        suggestions = json::array();
-			const char* name = form->GetName();
-			if (name && *name) {
-				suggestions = suggest::Forms(name, a_want);
+		std::string msg = "properties don't fit this item: ";
+		for (std::size_t i = 0; i < problems.size(); ++i) {
+			msg += (i ? "; " : "") + problems[i];
+		}
+		ApiError e(400, msg);
+		e.extra = { { "code", "invalid_properties" }, { "problems", problems }, { "suggestions", items::Alternatives(a_props, a_item) } };
+		throw e;
+	}
+
+	bool IsLeveledItem(const RE::TESForm* a_form) { return a_form && a_form->Is(RE::FormType::LeveledItem); }
+
+	// Items handed out must be normal player items (see catalog::Classify):
+	// skins, unnamed test objects and model-less records can break the game.
+	void RequireCatalogItem(const RE::TESBoundObject* a_item)
+	{
+		if (!a_item || IsLeveledItem(a_item) || !catalog::IsItemType(a_item) || catalog::Classify(a_item)) {
+			return;
+		}
+		const char* name = a_item->GetName();
+		throw ApiError(400, std::format("{} ({}) is not an item players can normally carry (it is unnamed, flagged non-playable, has no model or is a bound weapon), so it can't be added safely; GET /api/v1/catalog lists the items that can",
+								forms::FormIDString(a_item->GetFormID()), name && *name ? name : "unnamed"),
+			"unsafe_item", catalog::Similar(a_item));
+	}
+
+	// The per-copy data this API can set, for one stack of an inventory entry.
+	json DescribeInstance(RE::ExtraDataList* a_list)
+	{
+		json j = json::object();
+		if (!a_list) {
+			return j;
+		}
+		if (auto x = a_list->GetByType<RE::ExtraTextDisplayData>(); x && x->IsPlayerSet() && !x->displayName.empty()) {
+			j["name"] = x->displayName.c_str();
+		}
+		if (auto x = a_list->GetByType<RE::ExtraHealth>(); x && x->health != 1.0f) {
+			j["temper"] = x->health;
+		}
+		if (auto x = a_list->GetByType<RE::ExtraEnchantment>(); x && x->enchantment) {
+			j["enchantment"] = forms::Describe(x->enchantment);
+			if (x->charge) {
+				j["maxCharge"] = x->charge;
 			}
-			throw ApiError(400, std::format("form {} ({}) is a {}, not {}", forms::FormIDString(form->GetFormID()), name ? name : "",
-									RE::FormTypeToString(form->GetFormType()), a_what),
-				"wrong_form_type", std::move(suggestions));
 		}
-		return typed;
+		if (auto x = a_list->GetByType<RE::ExtraCharge>()) {
+			j["charge"] = x->charge;
+		}
+		if (auto x = a_list->GetByType<RE::ExtraPoison>(); x && x->poison) {
+			j["poison"] = forms::Describe(x->poison);
+			j["poison"]["count"] = x->count;
+		}
+		if (!j.empty()) {
+			j["count"] = a_list->GetCount();
+			j["worn"] = a_list->GetWorn();
+		}
+		return j;
+	}
+
+	// ---- perks --------------------------------------------------------------
+
+	struct PerkPlace
+	{
+		std::string   skill;  // "One-Handed"
+		std::uint32_t order;  // position in the skill's tree walk, for stable listing
+		std::uint8_t  rank;   // 1-based rank within its chain
+		std::uint8_t  ranks;  // ranks in the chain
+	};
+
+	// Every perk reachable from the 18 skill trees, with its skill and rank.
+	// Built once; the trees don't change after data load.
+	const std::vector<std::pair<RE::BGSPerk*, PerkPlace>>& PerkTrees()
+	{
+		static const auto trees = [] {
+			std::vector<std::pair<RE::BGSPerk*, PerkPlace>> out;
+			std::unordered_set<RE::BGSPerk*>                 seen;
+			std::uint32_t                                    order = 0;
+			for (auto av = static_cast<int>(RE::ActorValue::kOneHanded); av <= static_cast<int>(RE::ActorValue::kEnchanting); ++av) {
+				auto info = RE::ActorValueList::GetActorValueInfo(static_cast<RE::ActorValue>(av));
+				if (!info || !info->perkTree) {
+					continue;
+				}
+				const char* fullName = info->GetFullName();
+				std::string skill = fullName && *fullName ? fullName : (info->enumName ? info->enumName : "");
+
+				std::vector<RE::BGSSkillPerkTreeNode*>          queue{ info->perkTree };
+				std::unordered_set<RE::BGSSkillPerkTreeNode*> visited{ info->perkTree };
+				for (std::size_t i = 0; i < queue.size(); ++i) {
+					auto node = queue[i];
+					if (node->perk && !seen.contains(node->perk)) {
+						// A multi-rank perk is a chain of perk forms linked by nextPerk.
+						std::vector<RE::BGSPerk*> chain;
+						for (auto p = node->perk; p && !seen.contains(p) && chain.size() < 10; p = p->nextPerk) {
+							seen.insert(p);
+							chain.push_back(p);
+						}
+						for (std::size_t r = 0; r < chain.size(); ++r) {
+							out.push_back({ chain[r], { skill, order++, static_cast<std::uint8_t>(r + 1), static_cast<std::uint8_t>(chain.size()) } });
+						}
+					}
+					for (auto child : node->children) {
+						if (child && visited.insert(child).second) {
+							queue.push_back(child);
+						}
+					}
+				}
+			}
+			return out;
+		}();
+		return trees;
+	}
+
+	const PerkPlace* FindPerkPlace(const RE::BGSPerk* a_perk)
+	{
+		static const auto index = [] {
+			std::unordered_map<const RE::BGSPerk*, const PerkPlace*> m;
+			for (auto& [perk, place] : PerkTrees()) {
+				m.emplace(perk, &place);
+			}
+			return m;
+		}();
+		auto it = index.find(a_perk);
+		return it == index.end() ? nullptr : it->second;
+	}
+
+	json DescribePerk(RE::BGSPerk* a_perk, RE::Actor* a_actor, bool a_details)
+	{
+		json j = forms::Describe(a_perk);
+		const char* name = a_perk->GetName();
+		if (auto place = FindPerkPlace(a_perk)) {
+			j["skill"] = place->skill;
+			j["rank"] = place->rank;
+			j["ranks"] = place->ranks;
+		} else {
+			j["skill"] = nullptr;
+		}
+		// Perks outside the skill trees without a name are the game's own
+		// bookkeeping (racial bonuses, skill boosts...), not player-facing perks.
+		j["internal"] = !FindPerkPlace(a_perk) && (!name || !*name || a_perk->data.hidden || !a_perk->data.playable);
+		j["has"] = a_actor->HasPerk(a_perk);
+		if (a_details) {
+			j["requirementsMet"] = !a_perk->perkConditions.head || a_perk->perkConditions.IsTrue(a_actor, a_actor);
+			RE::BSString text;
+			a_perk->GetDescription(text, a_perk);
+			if (!text.empty()) {
+				j["description"] = text.c_str();
+			}
+		}
+		return j;
 	}
 
 	RE::ActorValue RequireActorValue(const Ctx& c)
@@ -488,11 +620,25 @@ namespace
 
 		// -- perks -----------------------------------------------------------
 		add("GET", "/api/v1/actors/{ref}/perks", true, [](Ctx& c) -> json {
-			auto actor = RequireActor(c);
-			json out = json::array();
-			for (auto perk : RE::TESDataHandler::GetSingleton()->GetFormArray<RE::BGSPerk>()) {
-				if (perk && actor->HasPerk(perk)) {
-					out.push_back(forms::Describe(perk));
+			auto       actor = RequireActor(c);
+			const bool all = c.get<bool>("all", false);
+			const auto skill = Lower(c.get<std::string>("skill", ""));
+			json       out = json::array();
+			if (all) {
+				// Every skill-tree perk, in tree order, plus perks the actor has outside the trees.
+				for (auto& [perk, place] : PerkTrees()) {
+					if (skill.empty() || Lower(place.skill) == skill) {
+						out.push_back(DescribePerk(perk, actor, true));
+					}
+				}
+			}
+			if (!all || skill.empty()) {
+				for (auto perk : RE::TESDataHandler::GetSingleton()->GetFormArray<RE::BGSPerk>()) {
+					if (perk && actor->HasPerk(perk) && (!all || !FindPerkPlace(perk))) {
+						if (skill.empty() || (FindPerkPlace(perk) && Lower(FindPerkPlace(perk)->skill) == skill)) {
+							out.push_back(DescribePerk(perk, actor, all));
+						}
+					}
 				}
 			}
 			return { { "perks", out } };
@@ -502,7 +648,7 @@ namespace
 			auto actor = RequireActor(c);
 			auto perk = RequireForm<RE::BGSPerk>(c, "perk", "a perk (PERK)", suggest::Want::Perk);
 			actor->AddPerk(perk, c.get<std::uint32_t>("rank", 0));
-			return { { "perk", forms::Describe(perk) }, { "hasPerk", actor->HasPerk(perk) } };
+			return { { "perk", DescribePerk(perk, actor, false) }, { "hasPerk", actor->HasPerk(perk) } };
 		});
 
 		add("DELETE", "/api/v1/actors/{ref}/perks/{perk}", true, [](Ctx& c) -> json {
@@ -539,6 +685,17 @@ namespace
 				auto item = forms::Describe(obj);
 				item["count"] = count;
 				item["worn"] = entry && entry->IsWorn();
+				if (entry && entry->extraLists) {
+					json instances = json::array();
+					for (auto xList : *entry->extraLists) {
+						if (auto inst = DescribeInstance(xList); !inst.empty()) {
+							instances.push_back(std::move(inst));
+						}
+					}
+					if (!instances.empty()) {
+						item["instances"] = std::move(instances);  // copies with a custom name, temper, enchantment or poison
+					}
+				}
 				out.push_back(std::move(item));
 			}
 			return { { "items", out } };
@@ -547,12 +704,40 @@ namespace
 		add("POST", "/api/v1/actors/{ref}/inventory", true, [](Ctx& c) -> json {
 			auto       ref = RequireRef(c);
 			auto       item = RequireForm<RE::TESBoundObject>(c, "item", "an item", suggest::Want::Item);
+			RequireCatalogItem(item);
 			const auto count = c.get<int>("count", 1);
-			if (count <= 0) {
-				throw ApiError(400, "count must be positive");
+			if (count <= 0 || count > 100000) {
+				throw ApiError(400, "count must be from 1 to 100000");
 			}
-			ref->AddObjectToContainer(item, nullptr, count, nullptr);
-			return { { "item", forms::Describe(item) }, { "added", count } };
+			const auto props = PropertiesOf(c);
+			const bool leveled = IsLeveledItem(item);
+			if (!leveled && props.empty()) {
+				ref->AddObjectToContainer(item, nullptr, count, nullptr);
+				return { { "item", forms::Describe(item) }, { "added", count } };
+			}
+			if (!leveled) {
+				RequireFits(props, item);
+			}
+			if (count > 100) {
+				throw ApiError(400, "count must be at most 100 with properties or a leveled list");
+			}
+
+			// Each copy gets its own extra data, so each is one inventory stack entry.
+			json added = json::array();
+			for (auto obj : items::Expand(item, count)) {
+				json entry = { { "item", forms::Describe(obj) } };
+				if (props.empty()) {
+					ref->AddObjectToContainer(obj, nullptr, 1, nullptr);
+				} else {
+					entry["properties"] = items::Give(ref, obj, props).applied;
+				}
+				added.push_back(std::move(entry));
+			}
+			json out = { { "item", forms::Describe(item) }, { "added", added.size() }, { "items", added } };
+			if (leveled && added.empty()) {
+				out["note"] = "the leveled list rolled nothing this time (it has a chance of none); try again";
+			}
+			return out;
 		});
 
 		add("DELETE", "/api/v1/actors/{ref}/inventory/{item}", true, [](Ctx& c) -> json {
@@ -565,6 +750,27 @@ namespace
 				ref->RemoveItem(item, count, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
 			}
 			return { { "item", forms::Describe(item) }, { "removed", count } };
+		});
+
+		add("GET", "/api/v1/enchanting", false, [](Ctx&) -> json {
+			return items::EnchantingOptions();
+		});
+
+		add("GET", "/api/v1/catalog", false, [](Ctx& c) -> json {
+			const auto& all = catalog::Items();
+			const auto  category = Lower(c.get<std::string>("category", ""));
+			const auto  needle = Lower(c.get<std::string>("name", ""));
+			if (category.empty() && needle.empty()) {
+				return all;
+			}
+			json items = json::array();
+			for (const auto& e : all["items"]) {
+				if ((category.empty() || Lower(e["category"].get<std::string>()) == category) &&
+					(needle.empty() || Lower(e["name"].get<std::string>()).find(needle) != std::string::npos)) {
+					items.push_back(e);
+				}
+			}
+			return { { "items", items }, { "count", items.size() } };
 		});
 
 		// -- equipment -------------------------------------------------------
@@ -589,20 +795,49 @@ namespace
 				return { { "equipped", forms::Describe(spell) } };
 			}
 			auto item = form->As<RE::TESBoundObject>();
+			json rolledFrom;
+			if (IsLeveledItem(item)) {
+				auto rolled = items::Expand(item, 1);
+				if (rolled.empty()) {
+					throw ApiError(409, "the leveled list rolled nothing this time (it has a chance of none); try again");
+				}
+				rolledFrom = forms::Describe(item);
+				item = rolled.front();
+			}
 			if (!item) {
 				const char* name = form->GetName();
 				throw ApiError(400, std::format("form {} is a {} and cannot be equipped", forms::FormIDString(form->GetFormID()), RE::FormTypeToString(form->GetFormType())),
 					"wrong_form_type", name && *name ? suggest::Forms(name, suggest::Want::Equipable) : json::array());
 			}
+			RequireCatalogItem(item);
+			const auto props = PropertiesOf(c);
+			if (!props.empty()) {
+				// Always a new copy carrying the properties, equipped directly.
+				if (rolledFrom.is_null()) {
+					RequireFits(props, item);
+				}
+				auto given = items::Give(actor, item, props);
+				mgr->EquipObject(actor, item, given.list, 1, slot, false, c.get<bool>("force", false), true, true);
+				json out = { { "equipped", forms::Describe(item) }, { "properties", given.applied } };
+				if (!rolledFrom.is_null()) {
+					out["rolledFrom"] = rolledFrom;
+				}
+				return out;
+			}
+
 			auto inv = actor->GetInventory([item](RE::TESBoundObject& o) { return &o == item; });
 			if (inv.empty() || inv.begin()->second.first <= 0) {
-				if (!c.get<bool>("addIfMissing", true)) {
+				if (!c.get<bool>("addIfMissing", true) && rolledFrom.is_null()) {
 					throw ApiError(409, "actor does not have that item (pass addIfMissing=true)");
 				}
 				actor->AddObjectToContainer(item, nullptr, 1, nullptr);
 			}
 			mgr->EquipObject(actor, item, nullptr, 1, slot, false, c.get<bool>("force", false), true, true);
-			return { { "equipped", forms::Describe(item) } };
+			json out = { { "equipped", forms::Describe(item) } };
+			if (!rolledFrom.is_null()) {
+				out["rolledFrom"] = rolledFrom;
+			}
+			return out;
 		});
 
 		add("POST", "/api/v1/actors/{ref}/unequip", true, [](Ctx& c) -> json {
@@ -635,9 +870,33 @@ namespace
 			const bool persist = c.get<bool>("persist", false);
 			const bool combat = c.get<bool>("combat", false);
 
+			RequireCatalogItem(base);
+			const auto props = PropertiesOf(c);
+			const bool leveled = IsLeveledItem(base);
+			if (!props.empty() && !leveled) {
+				if (base->Is(RE::FormType::NPC) || base->Is(RE::FormType::LeveledNPC)) {
+					throw ApiError(400, "properties apply to items, not to NPCs");
+				}
+				RequireFits(props, base);
+			}
+
+			// Leveled item lists are rolled here so the dropped items are real items.
+			const auto toPlace = leveled ? items::Expand(base, count) : std::vector<RE::TESBoundObject*>(static_cast<std::size_t>(count), base);
 			json out = json::array();
-			for (int i = 0; i < count; ++i) {
-				auto ref = anchor->PlaceObjectAtMe(base, persist);
+			for (int i = 0; i < static_cast<int>(toPlace.size()); ++i) {
+				RE::NiPointer<RE::TESObjectREFR> ref;
+				json                             applied;
+				if (props.empty()) {
+					ref = anchor->PlaceObjectAtMe(toPlace[i], persist);
+				} else {
+					// Made in the player's inventory the normal way, then dropped,
+					// so the dropped item carries the game's own extra data.
+					auto player = RE::PlayerCharacter::GetSingleton();
+					auto given = items::Give(player, toPlace[i], props);
+					applied = std::move(given.applied);
+					const auto at = game::PointInFront(anchor, std::max(distance, 50.0f));
+					ref = player->RemoveItem(toPlace[i], 1, RE::ITEM_REMOVE_REASON::kDropping, given.list, nullptr, &at).get();
+				}
 				if (!ref) {
 					continue;
 				}
@@ -651,9 +910,20 @@ namespace
 				if (auto actor = ref->As<RE::Actor>(); actor && combat) {
 					actor->StartCombat(RE::PlayerCharacter::GetSingleton());
 				}
-				out.push_back(forms::DescribeRef(ref.get()));
+				auto desc = forms::DescribeRef(ref.get());
+				if (!applied.is_null()) {
+					desc["properties"] = std::move(applied);
+				}
+				out.push_back(std::move(desc));
 			}
-			return { { "spawned", out } };
+			json result = { { "spawned", out } };
+			if (leveled) {
+				result["rolledFrom"] = forms::Describe(base);
+				if (toPlace.empty()) {
+					result["note"] = "the leveled list rolled nothing this time (it has a chance of none); try again";
+				}
+			}
+			return result;
 		});
 
 		add("GET", "/api/v1/world/time", true, [](Ctx&) -> json {
@@ -832,6 +1102,13 @@ namespace api
 {
 	Response Dispatch(const std::string& a_method, const std::string& a_path, const json& a_query, const json& a_body)
 	{
+		if (a_method != "GET") {
+			auto body = a_body.dump();
+			if (body.size() > 500) {
+				body = body.substr(0, 500) + "...";
+			}
+			spdlog::info("request: {} {} {}", a_method, a_path, body);
+		}
 		const auto parts = Split(a_path);
 		bool       pathMatched = false;
 
