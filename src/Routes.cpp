@@ -499,9 +499,18 @@ namespace
 				}
 			}
 
-			json out = json::array();
-			auto collect = [&](RE::TESForm* f) {
-				if (!f || static_cast<int>(out.size()) >= limit) {
+			// Runs on the game thread, which is frozen meanwhile: stop after a
+			// budget and say the results are partial (narrow it with ?type=).
+			json       out = json::array();
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+			std::size_t checked = 0;
+			bool        partial = false;
+			auto        collect = [&](RE::TESForm* f) {
+				if (!f || partial || static_cast<int>(out.size()) >= limit) {
+					return;
+				}
+				if (++checked % 1024 == 0 && std::chrono::steady_clock::now() > deadline) {
+					partial = true;
 					return;
 				}
 				if (!needle.empty()) {
@@ -526,22 +535,23 @@ namespace
 				if (map) {
 					for (auto& [id, f] : *map) {
 						collect(f);
-						if (static_cast<int>(out.size()) >= limit) {
+						if (partial || static_cast<int>(out.size()) >= limit) {
 							break;
 						}
 					}
 				}
 			}
 			json result = { { "results", out }, { "count", out.size() } };
-			if (out.empty() && !needle.empty()) {
-				// No substring hit: offer fuzzy matches (typos, word order, "IronSword").
-				json fuzzy = json::array();
-				for (auto& f : suggest::Forms(c.require("name"), suggest::Want::Any, static_cast<std::size_t>(limit))) {
-					if (!type || f.value("type", "") == RE::FormTypeToString(*type)) {
-						fuzzy.push_back(std::move(f));
-					}
-				}
-				result["suggestions"] = std::move(fuzzy);
+			if (partial) {
+				result["partial"] = true;
+				spdlog::warn("forms: search for '{}' stopped after 500 ms ({} forms checked)", needle, checked);
+			}
+			if (out.empty() && !needle.empty() && !partial) {
+				// No substring hit: offer fuzzy matches (typos, word order, "IronSword"),
+				// of the requested type only. Time-limited in suggest.
+				const auto name = c.get<std::string>("name", "");
+				const auto n = static_cast<std::size_t>(std::min(limit, 20));
+				result["suggestions"] = type ? suggest::FormsOfType(name, *type, n) : suggest::Forms(json(name), suggest::Want::Any, n);
 			}
 			return result;
 		});

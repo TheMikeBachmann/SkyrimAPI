@@ -6,17 +6,25 @@
 #include <array>
 #include <cctype>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <unordered_set>
 #include <vector>
 
 namespace suggest
 {
+	// Similarity() against an already tokenized query; defined below it.
+	double Score(const std::vector<std::string>& a_queryTokens, const std::string& a_queryJoined, std::string_view a_candidate);
+
 	namespace
 	{
 		using FT = RE::FormType;
 
 		constexpr double kMinScore = 0.55;
+
+		// A name search runs on the game thread, which is frozen while it runs:
+		// stop and return the best found so far after this long.
+		constexpr auto kSearchBudget = std::chrono::milliseconds(300);
 
 		// ---- string similarity ----------------------------------------------
 
@@ -86,6 +94,18 @@ namespace suggest
 		}
 
 		double Clamp01(double v) { return std::clamp(v, 0.0, 1.0); }
+
+		// A query tokenized once, for scoring against many candidates.
+		struct Prepared
+		{
+			explicit Prepared(std::string_view a_query) :
+				tokens(Tokens(a_query)), joined(Join(tokens)) {}
+
+			[[nodiscard]] double Score(std::string_view a_candidate) const { return suggest::Score(tokens, joined, a_candidate); }
+
+			std::vector<std::string> tokens;
+			std::string              joined;
+		};
 
 		// ---- form helpers ---------------------------------------------------
 
@@ -182,8 +202,10 @@ namespace suggest
 		{
 			struct Entry
 			{
-				json   value;
-				double score;
+				json                value;
+				double              score;
+				const RE::TESForm*  form{ nullptr };  // described in Finish, only if it makes the cut
+				std::string         reason;
 			};
 			std::vector<Entry>             entries;
 			std::unordered_set<RE::FormID> seen;
@@ -194,10 +216,7 @@ namespace suggest
 				if (!a_form || !seen.insert(a_form->GetFormID()).second) {
 					return;
 				}
-				json j = forms::Describe(a_form);
-				j["score"] = std::round(Clamp01(a_score) * 100.0) / 100.0;
-				j["reason"] = std::move(a_reason);
-				entries.push_back({ std::move(j), a_score });
+				entries.push_back({ json{}, a_score, a_form, std::move(a_reason) });
 			}
 
 			void AddValue(json a_value, const std::string& a_key, double a_score)
@@ -214,7 +233,13 @@ namespace suggest
 				std::ranges::stable_sort(entries, [](const Entry& a, const Entry& b) { return a.score > b.score; });
 				json out = json::array();
 				for (std::size_t i = 0; i < entries.size() && i < a_limit; ++i) {
-					out.push_back(std::move(entries[i].value));
+					auto& e = entries[i];
+					if (e.form) {
+						e.value = forms::Describe(e.form);
+						e.value["score"] = std::round(Clamp01(e.score) * 100.0) / 100.0;
+						e.value["reason"] = std::move(e.reason);
+					}
+					out.push_back(std::move(e.value));
 				}
 				return out;
 			}
@@ -258,20 +283,27 @@ namespace suggest
 			if (!dh) {
 				return;
 			}
+			const Prepared    query(a_query);
+			const auto        deadline = std::chrono::steady_clock::now() + kSearchBudget;
+			std::size_t       seen = 0;
 			for (auto type : a_types) {
 				for (auto form : dh->GetFormArray(type)) {
 					if (!form) {
 						continue;
+					}
+					if (++seen % 256 == 0 && std::chrono::steady_clock::now() > deadline) {
+						spdlog::warn("suggest: name search for '{}' stopped after {} ms ({} forms checked)", a_query, kSearchBudget.count(), seen);
+						return;
 					}
 					const char* name = form->GetName();
 					const char* edid = form->GetFormEditorID();
 					double      best = 0.0;
 					const char* how = "name";
 					if (name && *name) {
-						best = Similarity(a_query, name);
+						best = query.Score(name);
 					}
 					if (edid && *edid) {
-						if (auto s = Similarity(a_query, edid); s > best) {
+						if (auto s = query.Score(edid); s > best) {
 							best = s;
 							how = "editorId";
 						}
@@ -303,12 +335,16 @@ namespace suggest
 
 	double Similarity(std::string_view a_query, std::string_view a_candidate)
 	{
-		const auto qt = Tokens(a_query);
+		return Prepared(a_query).Score(a_candidate);
+	}
+
+	double Score(const std::vector<std::string>& qt, const std::string& q, std::string_view a_candidate)
+	{
+		// q is the query tokens joined, c the candidate's (see Similarity).
 		const auto ct = Tokens(a_candidate);
 		if (qt.empty() || ct.empty()) {
 			return 0.0;
 		}
-		const auto q = Join(qt);
 		const auto c = Join(ct);
 		if (q == c) {
 			return 1.0;
@@ -400,6 +436,13 @@ namespace suggest
 			HexNeighbours(out, *id, types);
 		}
 		NameSearch(out, text, types);
+		return out.Finish(a_limit);
+	}
+
+	json FormsOfType(std::string_view a_name, RE::FormType a_type, std::size_t a_limit)
+	{
+		Collector out;
+		NameSearch(out, a_name, { a_type });
 		return out.Finish(a_limit);
 	}
 
