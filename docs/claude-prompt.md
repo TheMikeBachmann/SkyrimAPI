@@ -255,6 +255,7 @@ Open a WebSocket at `ws://<host>:<port>/api/v1/events`. The server pushes:
 | `location` (player) | `from`, `to` (location forms; null in the wilderness) |
 | `furniture` (player) | `furniture` (base form), `ref`, `name`, `enter` (true sitting down, false getting up) |
 | `quest` | `quest` (form ID), `name`, `editorId`, `stage` |
+| `activate` (player) | `actor`, `ref`, `name`, `base` (the base form: door, activator, container...) |
 
 Send the text `ping` to get `{"type": "pong"}`.
 
