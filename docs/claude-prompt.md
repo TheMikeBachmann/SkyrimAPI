@@ -115,7 +115,7 @@ Other errors have no `code`:
 | 404 `"no such endpoint"` | Wrong path. 405 means the path exists but not with that method. |
 | 409 | No save loaded (see Game state), or equipping an item the actor lacks with `addIfMissing: false`. |
 | 503 | Game data still loading. |
-| 504 | The game did not handle the request in time, usually a loading screen or a paused game. With `"code": "not_run"` the request was dropped and did nothing: wait a moment and retry. With `"still_running"` it did start, so check state before retrying. |
+| 504 | The game did not handle the request in time, usually a loading screen or a paused game. With `"code": "not_run"` the request was dropped and did nothing: wait a moment and retry. With `"still_running"` it did start, so check state before retrying. With `"game_not_updating"` the game is in the background (alt-tabbed) and nothing can run until the user switches back; tell them, and don't retry in a loop. `GET /status` still answers then, with `updating: false`. |
 
 ## Endpoints
 

@@ -19,4 +19,14 @@ namespace game
 	void NoteDeath(RE::FormID a_id);
 	// Seconds since a_id died, if it died recently (within the last few minutes).
 	std::optional<float> SecondsSinceDeath(RE::FormID a_id);
+
+	// Heartbeat: a background thread queues a tiny task every second; the game
+	// runs it on its main thread, recording when it last did. Skyrim stops its
+	// main loop while it is in the background (alt-tabbed) unless bAlwaysActive=1
+	// is set, and then no request can run. These let /status say so without
+	// waiting on the game.
+	void StartHeartbeat();
+	// Milliseconds since the game's main loop last ran a task; -1 before the first.
+	std::int64_t MsSinceLastUpdate();
+	bool         LastSeenPaused();
 }

@@ -434,17 +434,6 @@ namespace
 		};
 
 		// -- meta ----------------------------------------------------------
-		add("GET", "/api/v1/status", false, [](Ctx&) -> json {
-			auto ui = RE::UI::GetSingleton();
-			return {
-				{ "api", "SkyrimAPI" },
-				{ "pluginVersion", "0.1.0" },
-				{ "gameVersion", REL::Module::get().version().string() },
-				{ "dataLoaded", game::g_dataLoaded.load() },
-				{ "inWorld", game::g_inWorld.load() },
-				{ "paused", ui ? ui->GameIsPaused() : false },
-			};
-		});
 
 		// -- messages --------------------------------------------------------
 		add("POST", "/api/v1/notify", true, [](Ctx& c) -> json {
@@ -1178,6 +1167,10 @@ namespace
 		return routes;
 	}
 
+	constexpr std::string_view kNotUpdating =
+		"The game isn't updating, usually because it is in the background (alt-tabbed). Switch back to it, or set "
+		"bAlwaysActive=1 under [General] in Skyrim.ini so it keeps running unfocused.";
+
 	Response RunOnGameThread(std::function<Response()> a_fn, std::string a_what)
 	{
 		auto promise = std::make_shared<std::promise<Response>>();
@@ -1209,7 +1202,11 @@ namespace
 		if (future.wait_for(timeout) != std::future_status::ready) {
 			int expected = kWaiting;
 			if (state->compare_exchange_strong(expected, kDropped)) {
-				return { 504, { { "error", "game did not process the request in time (paused or loading?); it was not run" }, { "code", "not_run" } } };
+				const auto since = game::MsSinceLastUpdate();
+				if (since > 2500) {
+					return { 504, { { "error", std::format("{} The request was not run.", kNotUpdating) }, { "code", "game_not_updating" } } };
+				}
+				return { 504, { { "error", "game did not process the request in time (loading?); it was not run" }, { "code", "not_run" } } };
 			}
 			// It started just now: it will finish, so wait for its answer.
 			if (future.wait_for(timeout) != std::future_status::ready) {
@@ -1222,8 +1219,32 @@ namespace
 
 namespace api
 {
+	// Answered on the network thread, so it works even while the game is frozen.
+	Response Status()
+	{
+		const auto since = game::MsSinceLastUpdate();
+		const bool updating = since >= 0 && since < 2500;
+		json       body = {
+            { "api", "SkyrimAPI" },
+            { "pluginVersion", "0.1.0" },
+            { "gameVersion", REL::Module::get().version().string() },
+            { "dataLoaded", game::g_dataLoaded.load() },
+            { "inWorld", game::g_inWorld.load() },
+            { "paused", game::LastSeenPaused() },
+            { "updating", updating || since < 0 },
+            { "msSinceLastUpdate", since },
+		};
+		if (since >= 2500) {
+			body["note"] = kNotUpdating;
+		}
+		return { 200, std::move(body) };
+	}
+
 	Response Dispatch(const std::string& a_method, const std::string& a_path, const json& a_query, const json& a_body)
 	{
+		if (a_method == "GET" && (a_path == "/api/v1/status" || a_path == "/api/v1/status/")) {
+			return Status();
+		}
 		if (a_method != "GET") {
 			auto body = a_body.dump();
 			if (body.size() > 500) {

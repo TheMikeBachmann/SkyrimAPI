@@ -1,14 +1,54 @@
 #include "Game.h"
 
 #include <cmath>
+#include <chrono>
 #include <cstring>
 #include <mutex>
+#include <thread>
 #include <unordered_map>
 
 namespace game
 {
 	std::atomic_bool g_inWorld{ false };
 	std::atomic_bool g_dataLoaded{ false };
+
+	namespace
+	{
+		std::atomic<std::int64_t> g_lastBeatMs{ -1 };
+		std::atomic_bool          g_beatPending{ false };
+		std::atomic_bool          g_paused{ false };
+
+		std::int64_t NowMs()
+		{
+			return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+		}
+	}
+
+	void StartHeartbeat()
+	{
+		std::thread([] {
+			while (true) {
+				// Only one beat in the queue at a time, so a stalled game doesn't pile them up.
+				if (!g_beatPending.exchange(true)) {
+					SKSE::GetTaskInterface()->AddTask([] {
+						auto ui = RE::UI::GetSingleton();
+						g_paused = ui && ui->GameIsPaused();
+						g_lastBeatMs = NowMs();
+						g_beatPending = false;
+					});
+				}
+				std::this_thread::sleep_for(std::chrono::milliseconds(500));
+			}
+		}).detach();
+	}
+
+	std::int64_t MsSinceLastUpdate()
+	{
+		const auto last = g_lastBeatMs.load();
+		return last < 0 ? -1 : NowMs() - last;
+	}
+
+	bool LastSeenPaused() { return g_paused; }
 
 	std::string ExecuteConsole(std::string_view a_command, RE::TESObjectREFR* a_target)
 	{

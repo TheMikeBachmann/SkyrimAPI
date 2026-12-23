@@ -286,14 +286,26 @@ async function call(method, path, body) {
 }
 
 // ---- connect + events ----------------------------------------------------------
-let ws;
+let ws, statusTimer;
+function showGameInfo(s) {
+  const frozen = s.updating === false;
+  setPill($('gameInfo'), `Skyrim ${s.gameVersion} · ${s.inWorld ? 'in game' : s.dataLoaded ? 'main menu' : 'loading'}` +
+    (frozen ? ' · not updating (alt-tabbed?)' : s.paused ? ' · paused' : ''), frozen ? 'err' : s.inWorld ? 'ok' : 'warn');
+  $('gameInfo').title = s.note || '';
+}
+// Status is answered even while the game is frozen, so this shows when it is alt-tabbed.
+async function refreshStatus() {
+  try { showGameInfo(await (await fetch(base() + '/status')).json()); setPill($('status'), 'connected', 'ok'); }
+  catch { setPill($('status'), 'unreachable', 'err'); }
+}
 async function connect() {
   localStorage.setItem('skyapi.host', $('host').value);
   try {
     const s = await call('GET', '/status');
     setPill($('status'), 'connected', 'ok');
-    setPill($('gameInfo'), `Skyrim ${s.gameVersion} · ${s.inWorld ? 'in game' : s.dataLoaded ? 'main menu' : 'loading'}${s.paused ? ' · paused' : ''}`,
-      s.inWorld ? 'ok' : 'warn');
+    showGameInfo(s);
+    clearInterval(statusTimer);
+    statusTimer = setInterval(refreshStatus, 5000);
     openEvents();
     if (s.dataLoaded) { loadEnchanting(); loadCatalog(); }
     if (s.inWorld) { loadPlayer(); loadInventory(); loadPerks(); getFov(); }

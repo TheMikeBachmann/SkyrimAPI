@@ -8,6 +8,7 @@ namespace
 		switch (a_msg->type) {
 		case SKSE::MessagingInterface::kDataLoaded:
 			game::g_dataLoaded = true;
+			game::StartHeartbeat();
 			api::RegisterEventSinks();
 			server::Broadcast({ { "type", "event" }, { "event", "dataLoaded" }, { "data", json::object() } });
 			break;
