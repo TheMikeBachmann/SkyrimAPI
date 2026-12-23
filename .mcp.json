@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "skyrim": {
+      "type": "stdio",
+      "command": "python3",
+      "args": ["mcp-server/skyrim_mcp.py"],
+      "env": {
+        "SKYRIM_API_HOST": "127.0.0.1",
+        "SKYRIM_API_PORT": "8790",
+        "SKYRIM_MCP_INTERVAL": "5"
+      }
+    }
+  }
+}

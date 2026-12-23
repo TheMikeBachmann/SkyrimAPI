@@ -39,6 +39,10 @@ The server runs on its own threads. Each request is queued onto the game's main 
 
 **Security:** the API has no authentication. Anyone who can reach the port can control your game, including running any console command. Keep the port on a network you trust, set `bindAddress` to `127.0.0.1` if only this machine needs it, set `allowConsole` to `false` if you don't need the console, and never forward the port to the internet.
 
+## Claude (MCP)
+
+`mcp-server/skyrim_mcp.py` is an MCP server: open a Claude Code session in this folder (it reads [.mcp.json](.mcp.json)) and Claude can watch the game, which is sampled every few seconds, and act on it. [docs/mcp.md](docs/mcp.md) explains how MCP works and how to set it up.
+
 ## Test page
 
 Open `http://<deck-ip>:8790/` in any browser on your network; it connects on its own. The page is built into the DLL. It covers:
@@ -77,7 +81,7 @@ Base URL: `http://<host>:8790/api/v1`. No authentication is required. Request an
 | 404 | Not found. |
 | 409 | No save is loaded. |
 | 503 | Game data is still loading. |
-| 504 | The game didn't respond in time (paused, tabbed out or loading). With `code: "not_run"` the request was dropped and did nothing, so it is safe to retry. |
+| 504 | The game didn't respond in time (paused, tabbed out or loading). With `code: "not_run"` the request was dropped and did nothing, so it is safe to retry. `game_not_updating` means the game is in the background: Skyrim pauses unfocused unless `bAlwaysActive=1` is set under `[General]` in `Skyrim.ini`. |
 
 When a form, reference, actor value, setting or form type doesn't match, the error also carries a `code` and fuzzy `suggestions`, best first. For example, `POST /api/v1/actors/player/inventory {"item": "IronSwrd"}` returns:
 
@@ -110,7 +114,7 @@ Wherever a form or reference is expected, any of these work:
 
 | Method | Path | Body / query | Notes |
 |---|---|---|---|
-| GET | `/status` | | Versions, whether data is loaded, whether a save is loaded. |
+| GET | `/status` | | Versions, whether data is loaded, whether a save is loaded, and `updating`: false when the game has stopped running (alt-tabbed). Answers even then. |
 | POST | `/notify` | `{text, sound, box}` | Shows `text` (up to 200 characters) in the top-left corner, like "Quest added". `box: true` shows a message box instead, which pauses the game until it is closed. `sound` is an optional sound descriptor editor ID. |
 | GET | `/forms` | `?name=&type=&limit=` | Search by name or editor ID. `type` is a record signature: `WEAP`, `ARMO`, `NPC_`, `PERK`, `SPEL`, `ALCH`, `WTHR`… |
 | GET | `/forms/{id}` | | |
@@ -233,5 +237,6 @@ src/main.cpp     SKSE entry point.
 web/index.html   Test page (embedded into the DLL at build time, served at /).
 tools/           mock_server.py: fake API for trying the page/clients without the game.
 client/          Python client (standard library only).
+mcp-server/      MCP server so a Claude session can watch and control the game (see docs/mcp.md).
 docs/            claude-prompt.md: system prompt describing the API for an AI agent.
 ```
